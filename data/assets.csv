@@ -1,0 +1,52 @@
+ticker,name,asset_type,category,country_or_sector,allow_long,allow_short
+IVV,iShares Core S&P 500 ETF,ETF,country_us,United States,1,1
+IWM,iShares Russell 2000 ETF,ETF,country_us,United States small cap,1,1
+EWJ,iShares MSCI Japan ETF,ETF,country,Japan,1,1
+EWT,iShares MSCI Taiwan ETF,ETF,country,Taiwan,1,1
+EWY,iShares MSCI South Korea ETF,ETF,country,South Korea,1,1
+INDA,iShares MSCI India ETF,ETF,country,India,1,1
+EWH,iShares MSCI Hong Kong ETF,ETF,country,Hong Kong,1,1
+FXI,iShares China Large-Cap ETF,ETF,country,China large cap,1,1
+MCHI,iShares MSCI China ETF,ETF,country,China,1,1
+EWU,iShares MSCI United Kingdom ETF,ETF,country,United Kingdom,1,1
+EWG,iShares MSCI Germany ETF,ETF,country,Germany,1,1
+EWQ,iShares MSCI France ETF,ETF,country,France,1,1
+EWI,iShares MSCI Italy ETF,ETF,country,Italy,1,1
+EWA,iShares MSCI Australia ETF,ETF,country,Australia,1,1
+EWC,iShares MSCI Canada ETF,ETF,country,Canada,1,1
+EWZ,iShares MSCI Brazil ETF,ETF,country,Brazil,1,1
+IEFA,iShares Core MSCI EAFE ETF,ETF,country,Developed markets ex-US,1,1
+IEMG,iShares Core MSCI Emerging Markets ETF,ETF,country,Emerging markets,1,1
+IYW,iShares U.S. Technology ETF,ETF,sector_us,Information Technology,1,1
+IYF,iShares U.S. Financials ETF,ETF,sector_us,Financials,1,1
+IYE,iShares U.S. Energy ETF,ETF,sector_us,Energy,1,1
+IYH,iShares U.S. Healthcare ETF,ETF,sector_us,Healthcare,1,1
+IYK,iShares U.S. Consumer Staples ETF,ETF,sector_us,Consumer Staples,1,1
+IYC,iShares U.S. Consumer Discretionary ETF,ETF,sector_us,Consumer Discretionary,1,1
+IYJ,iShares U.S. Industrials ETF,ETF,sector_us,Industrials,1,1
+IYM,iShares U.S. Materials ETF,ETF,sector_us,Materials,1,1
+IDU,iShares U.S. Utilities ETF,ETF,sector_us,Utilities,1,1
+IYR,iShares U.S. Real Estate ETF,ETF,sector_us,Real Estate,1,1
+IYZ,iShares U.S. Telecommunications ETF,ETF,sector_us,Telecommunications,1,1
+AGG,iShares Core U.S. Aggregate Bond ETF,ETF,asset_class_us_bond,U.S. aggregate bonds,1,1
+TLT,iShares 20+ Year Treasury Bond ETF,ETF,asset_class_us_bond,U.S. long-term Treasuries,1,1
+IEF,iShares 7-10 Year Treasury Bond ETF,ETF,asset_class_us_bond,U.S. intermediate Treasuries,1,1
+LQD,iShares iBoxx $ Investment Grade Corporate Bond ETF,ETF,asset_class_us_bond,U.S. investment grade corporate bonds,1,1
+HYG,iShares iBoxx $ High Yield Corporate Bond ETF,ETF,asset_class_us_bond,U.S. high yield corporate bonds,1,1
+EMB,iShares J.P. Morgan USD Emerging Markets Bond ETF,ETF,asset_class_us_bond,Emerging market USD bonds,1,1
+TIP,iShares TIPS Bond ETF,ETF,asset_class_us_bond,U.S. inflation-protected bonds,1,1
+IAU,iShares Gold Trust,ETF,asset_class_commodity,Gold,1,1
+SLV,iShares Silver Trust,ETF,asset_class_commodity,Silver,1,1
+USO,United States Oil Fund LP,ETF,asset_class_commodity,Crude oil,1,0
+IBIT,iShares Bitcoin Trust ETF,ETF,asset_class_crypto,Bitcoin,1,0
+CNYA,iShares MSCI China A ETF,ETF,country,China A-shares,1,0
+EWW,iShares MSCI Mexico ETF,ETF,country,Mexico,1,0
+EZA,iShares MSCI South Africa ETF,ETF,country,South Africa,1,0
+EIDO,iShares MSCI Indonesia ETF,ETF,country,Indonesia,1,0
+THD,iShares MSCI Thailand ETF,ETF,country,Thailand,1,0
+EWM,iShares MSCI Malaysia ETF,ETF,country,Malaysia,1,0
+TUR,iShares MSCI Turkey ETF,ETF,country,Turkey,1,0
+TSLA,Tesla Inc,stock,stock_us,Automobiles & Electric Vehicles,1,0
+AAPL,Apple Inc,stock,stock_us,Technology Hardware,1,0
+WMT,Walmart Inc,stock,stock_us,Consumer Staples Retail,1,0
+KO,The Coca-Cola Company,stock,stock_us,Beverages,1,0
