@@ -6,3 +6,4 @@ EXP001,Virtual Industry Expert 1 - AI/Tech,expert1@placeholder.polyu.hk,virtual_
 EXP002,Virtual Industry Expert 2 - Energy,expert2@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,energy_sector,"Energy-focused industry expert; daily rebalancing allowed; theme universe (e.g. IYE, USO, energy-related assets)",1,,1
 AI001,Virtual AI Expert,ai@placeholder.polyu.hk,virtual_ai,virtual_ai,100000,ai_strategy,"AI Expert account managed by AI assistant (Claude); daily rebalancing allowed; AI-driven strategy with trade rationale logged",1,,1
 S001,Sample Student,sample.student@connect.polyu.hk,student,student,100000,manual,"Student trading account",1,,1
+TEST001,Sample Test Student (backdated trading),test001@placeholder.polyu.hk,test_student,test_student,100000,manual,"Test student account: can trade on historical dates for platform testing; hidden from leaderboards",1,,1
