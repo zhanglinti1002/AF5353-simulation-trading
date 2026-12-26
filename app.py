@@ -1,5 +1,6 @@
 """AF5353 Simulation Trading — Streamlit web app (Step 5)."""
 
+import io
 import sys
 from pathlib import Path
 
@@ -157,6 +158,42 @@ def get_portfolio(conn, account_id, date=None):
     return summary, holdings
 
 
+def build_daily_balance_excel(conn, account_id):
+    """Build an Excel workbook (bytes) with Daily_Balance and Daily_Holdings sheets."""
+    bal = pd.read_sql_query(
+        """SELECT date, cash, risk_free_balance, long_mv, short_mv, short_collateral,
+                  equity, daily_pnl, total_return, num_assets, num_long_positions,
+                  num_short_positions, margin_call, forced_cover
+           FROM portfolio_daily WHERE account_id=? ORDER BY date""",
+        conn, params=(account_id,),
+    )
+    bal.columns = [
+        "Date", "Cash_Tbill", "Risk_Free_Balance", "Long_Market_Value",
+        "Short_Market_Value", "Short_Collateral", "Total_Equity", "Daily_PnL",
+        "Total_Return", "Num_Assets", "Num_Long_Positions", "Num_Short_Positions",
+        "Margin_Call", "Forced_Cover",
+    ]
+    hold = pd.read_sql_query(
+        """SELECT h.date, h.ticker, a.name, a.asset_type, h.side, h.quantity,
+                  h.close_price, h.market_value, h.weight, h.avg_cost,
+                  h.unrealized_pnl, h.unrealized_pnl_pct, h.daily_pnl
+           FROM portfolio_daily_holdings h
+           LEFT JOIN assets a ON h.ticker = a.ticker
+           WHERE h.account_id=? ORDER BY h.date, h.side, h.ticker""",
+        conn, params=(account_id,),
+    )
+    hold.columns = [
+        "Date", "Ticker", "Name", "Asset_Type", "Side", "Quantity", "Close_Price",
+        "Market_Value", "Weight", "Avg_Cost", "Unrealized_PnL",
+        "Unrealized_PnL_Pct", "Daily_PnL",
+    ]
+    bio = io.BytesIO()
+    with pd.ExcelWriter(bio, engine="openpyxl") as writer:
+        bal.to_excel(writer, sheet_name="Daily_Balance", index=False)
+        hold.to_excel(writer, sheet_name="Daily_Holdings", index=False)
+    return bio.getvalue()
+
+
 def get_trades(conn, account_id=None):
     q = """SELECT t.trade_id, t.account_id, t.date, t.ticker, a.name, t.side,
                   t.quantity, t.price, t.amount, t.fee, t.realized_pnl, t.forced, t.note
@@ -278,6 +315,16 @@ if page == "Dashboard":
     show_portfolio(summary, holdings, title="Current Portfolio")
     if summary.get("margin_call"):
         st.warning("Margin call / forced cover occurred on this date.")
+    st.subheader("Download my daily account balance")
+    st.caption("Excel file contains Daily_Balance (each day's cash, long/short value, total equity, P&L) and Daily_Holdings (per-asset positions/weights/P&L).")
+    excel_bytes = build_daily_balance_excel(conn, account_id)
+    st.download_button(
+        "Download daily balance Excel",
+        data=excel_bytes,
+        file_name=f"daily_balance_{account_id}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key="download_daily_balance",
+    )
 
 # ---------------------------------------------------------------------------
 # Trade
@@ -288,7 +335,21 @@ elif page == "Trade":
     else:
         assets = get_assets(conn)
         latest_date = latest_price_date(conn)
-        st.caption(f"Daily closing-price trading | latest price date: {latest_date}")
+        is_test_account = acc["role"] == "test_student"
+        if is_test_account:
+            min_date = conn.execute("SELECT MIN(date) AS d FROM prices").fetchone()["d"]
+            st.caption("TEST STUDENT ACCOUNT: historical trading enabled (backdated orders at historical closing prices).")
+            selected_date = st.date_input(
+                "Historical trade date",
+                value=pd.to_datetime(latest_date).date(),
+                min_value=pd.to_datetime(min_date).date(),
+                max_value=pd.to_datetime(latest_date).date(),
+            )
+            trade_date = selected_date.strftime("%Y-%m-%d")
+            st.caption(f"Trade date selected: {trade_date}")
+        else:
+            trade_date = latest_date
+            st.caption(f"Daily closing-price trading | latest price date: {latest_date}")
         cash_now = float(db.get_account(conn, account_id)["cash"])
         st.info(f"Available cash / T-bill balance: ${cash_now:,.2f}")
 
@@ -303,8 +364,12 @@ elif page == "Trade":
         choice = st.selectbox("Asset", option_labels)
         ticker = choice.split(" — ")[0]
         asset_row = assets[assets["ticker"] == ticker].iloc[0]
-        price = trading.get_latest_close(conn, ticker, latest_date) if latest_date else None
-        st.write(f"Latest close price: **${price:,.2f}**" if price is not None else "No price available")
+        price = trading.get_exact_close(conn, ticker, trade_date) if trade_date else None
+        if price is None:
+            price = trading.get_latest_close(conn, ticker, trade_date) if trade_date else None
+            if price is not None and is_test_account:
+                st.warning(f"No exact closing price on {trade_date}; showing latest close before date: ${price:,.2f}")
+        st.write(f"Close price ({trade_date}): **${price:,.2f}**" if price is not None else "No price available")
 
         side = st.selectbox("Side", ["BUY", "SELL", "SHORT", "COVER"])
         qty = st.number_input("Quantity (shares)", min_value=1, step=1, value=1)
@@ -312,19 +377,22 @@ elif page == "Trade":
         if est is not None:
             st.write(f"Estimated amount at close: **${est:,.2f}**")
         if st.button("Submit trade (at closing price)"):
-            if latest_date is None:
+            if trade_date is None:
                 st.error("No price data available.")
             else:
-                res = trading.execute_order(conn, account_id, ticker, side, int(qty), latest_date)
+                res = trading.execute_order(conn, account_id, ticker, side, int(qty), trade_date)
                 if res.get("success"):
-                    # refresh snapshot for this account/date if snapshot exists
-                    has_snap = conn.execute(
-                        "SELECT COUNT(*) FROM portfolio_daily WHERE account_id=? AND date=?",
-                        (account_id, latest_date),
-                    ).fetchone()[0]
-                    if has_snap:
-                        trading.snapshot_account(conn, account_id, latest_date)
-                    st.success(f"{side} {qty} {ticker} executed at ${res['price']:,.2f} on {latest_date}.")
+                    if is_test_account:
+                        # generate/refresh portfolio snapshot for that historical date
+                        trading.snapshot_account(conn, account_id, trade_date)
+                    else:
+                        has_snap = conn.execute(
+                            "SELECT COUNT(*) FROM portfolio_daily WHERE account_id=? AND date=?",
+                            (account_id, trade_date),
+                        ).fetchone()[0]
+                        if has_snap:
+                            trading.snapshot_account(conn, account_id, trade_date)
+                    st.success(f"{side} {qty} {ticker} executed at ${res['price']:,.2f} on {trade_date}.")
                     st.rerun()
                 else:
                     st.error(f"Rejected: {res.get('reject_reason')}")
@@ -350,7 +418,7 @@ elif page == "History":
 elif page == "Leaderboard":
     lb = get_leaderboard(conn)
     students = lb[lb["role"] == "student"].sort_values("equity", ascending=False).copy()
-    refs = lb[lb["role"] != "student"].sort_values("equity", ascending=False).copy()
+    refs = lb[~lb["role"].isin(["student", "test_student"])].sort_values("equity", ascending=False).copy()
     for df in (students, refs):
         if len(df):
             df["return_pct"] = (pd.to_numeric(df["total_return"], errors="coerce") * 100).round(2)
@@ -388,6 +456,13 @@ elif page == "Admin":
         date_choice = st.selectbox("Date", dates) if dates else None
         summary, holdings = get_portfolio(conn, acc_choice, date_choice)
         show_portfolio(summary, holdings, title=f"{acc_choice} Portfolio ({date_choice or 'latest/live'})")
+        st.download_button(
+            "Download this account's daily balance Excel",
+            data=build_daily_balance_excel(conn, acc_choice),
+            file_name=f"daily_balance_{acc_choice}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="admin_download_daily_balance",
+        )
 
     with tabs[2]:
         dates = [r["date"] for r in conn.execute(
