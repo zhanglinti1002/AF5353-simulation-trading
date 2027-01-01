@@ -30,9 +30,11 @@ import db
 try:
     import analytics
     import export_data
+    import trading
 except Exception:  # pragma: no cover
     from scripts import analytics
     from scripts import export_data
+    from scripts import trading
 
 PAGE_W, PAGE_H = 8.5, 11.0
 NAVY = "#1f3864"
@@ -358,6 +360,13 @@ def _page_summary(fig, ctx):
         ["Reporting period", f"{ctx['start_date']} – {ctx['end_date']} ({ctx['n_days']} trading snapshots)"],
         ["Execution & costs", "Daily close + bid-ask spread + temporary market impact; "
                               "short borrow 2.0%/year; margin financing 5.0%/year"],
+        ["Equity (Gross vs Net of all costs)",
+         (lambda cs, e: f"Gross: {_fmt_money(e + cs['total_cost'])}  |  Net: {_fmt_money(e)}  |  "
+                        f"Cumulative all costs: {_fmt_money(cs['total_cost'])} "
+                        f"(spread {_fmt_money(cs['spread_cost'])}, impact {_fmt_money(cs['impact_cost'])}, "
+                        f"fees {_fmt_money(cs['fees'])}, financing {_fmt_money(cs['financing_cost'])})")(
+             ctx.get("costs") or {"total_cost": 0, "spread_cost": 0, "impact_cost": 0, "fees": 0, "financing_cost": 0},
+             float(m.get("end_equity") or 0))],
         ["Data sources", "AF5353 Simulation Trading platform; Yahoo Finance / yfinance; FRED DGS3MO T-bill"],
     ]
     y = _table(fig, 0.45, y, 7.6, profile_rows, col_labels=None,
@@ -789,10 +798,11 @@ def generate_report_pdf(conn, account_id):
     start_date = str(dp["Date"].iloc[0]) if len(dp) else "n/a"
     end_date = str(dp["Date"].iloc[-1]) if len(dp) else "n/a"
     monthly = _monthly_table(dp, init_cash)
+    costs = trading.cost_summary(conn, account_id, end_date if end_date != "n/a" else None)
     ctx = {"acc": acc, "m": m, "bm": bm, "frames": frames, "dp": dp, "att": att,
            "totals": totals, "aw": aw, "trades": trades, "is_test": is_test,
            "init_cash": init_cash, "start_date": start_date, "end_date": end_date,
-           "n_days": len(dp), "monthly": monthly}
+           "n_days": len(dp), "monthly": monthly, "costs": costs}
     prepared = date.today().strftime("%d %B %Y")
     freq = "Monthly" if is_test else "Daily"
     subtitle = (f"{acc.get('account_id')}  |  {acc.get('display_name')}  |  Class: {acc.get('class_id') or '-'}  |  "

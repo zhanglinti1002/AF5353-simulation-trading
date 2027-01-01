@@ -29,6 +29,8 @@ def main():
     parser.add_argument("--date", default=None, help="trading date YYYY-MM-DD (default: latest price date)")
     parser.add_argument("--fetch", action="store_true", help="fetch latest prices and T-bill before processing")
     parser.add_argument("--no-virtual", action="store_true", help="skip virtual account strategies")
+    parser.add_argument("--no-suggest", action="store_true",
+                        help="skip generating the teacher's DeepSeek news-based rebalance suggestion")
     args = parser.parse_args()
 
     if args.fetch:
@@ -58,6 +60,23 @@ def main():
             print(f"  daily_rf: {res['daily_rf']}")
             print(f"  margin events: {len(res['margin_events'])}")
             print(f"  snapshots: {len(res['snapshots'])}")
+        if not args.no_suggest:
+            try:
+                import llm_ai
+                import teacher_advisor
+                if llm_ai.deepseek_available():
+                    sres = teacher_advisor.generate_daily_suggestion(conn, "T001", force=False)
+                    if sres.get("success"):
+                        sug = sres["suggestion"]
+                        print(f"  teacher suggestion #{sug.get('suggestion_id')}: "
+                              f"{'reused existing' if sres.get('reused') else 'generated'} "
+                              f"({len(sug.get('items') or [])} trade(s), status={sug.get('status')})")
+                    else:
+                        print("  teacher suggestion failed:", sres.get("error"))
+                else:
+                    print("  teacher suggestion skipped: DEEPSEEK_API_KEY not configured")
+            except Exception as e:
+                print(f"  teacher suggestion error: {type(e).__name__}: {e}")
     finally:
         conn.close()
 

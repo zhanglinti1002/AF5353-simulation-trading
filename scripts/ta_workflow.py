@@ -120,8 +120,12 @@ def void_trade(conn, trade_id, actor_id, actor_role="ta", note=""):
     acc = db.get_account(conn, tr["account_id"])
     if acc is None:
         return {"success": False, "error": "Account not found."}
-    if acc.get("role") not in ("student", "test_student"):
-        return {"success": False, "error": "Only student / test_student trades can be voided."}
+    role = acc.get("role")
+    if role not in ("student", "test_student", "admin", "teacher"):
+        return {"success": False, "error": "Only student / test_student / teacher trades can be voided."}
+    if role in ("admin", "teacher"):
+        if actor_role not in ("admin", "teacher") or str(actor_id) != str(tr["account_id"]):
+            return {"success": False, "error": "Teachers can only void their own trades."}
     conn.execute(
         "UPDATE trades SET voided=1, voided_at=?, voided_by=?, void_note=? WHERE trade_id=?",
         (_now(), str(actor_id), str(note or ""), int(trade_id)))
@@ -135,6 +139,22 @@ def void_trade(conn, trade_id, actor_id, actor_role="ta", note=""):
            f"trade_id={trade_id}; side={tr['side']}; ticker={tr['ticker']}; qty={tr['quantity']}", note)
     conn.commit()
     return {"success": True, "rebuild": res}
+
+
+def self_void_trade(conn, trade_id, actor_id, note=""):
+    """Teacher / TEST001 self-service: void own trade (as if never happened)."""
+    note = str(note or "").strip()
+    if not note:
+        return {"success": False, "error": "Please write a reason/note before voiding a trade."}
+    tr = conn.execute("SELECT account_id FROM trades WHERE trade_id=?", (int(trade_id),)).fetchone()
+    if tr is None:
+        return {"success": False, "error": "Trade not found."}
+    if str(tr["account_id"]) != str(actor_id):
+        return {"success": False, "error": "You can only void your own trades."}
+    acc = db.get_account(conn, actor_id)
+    if acc is None or acc.get("role") not in ("test_student", "admin", "teacher"):
+        return {"success": False, "error": "Self-service void is only available to teacher and TEST001 accounts."}
+    return void_trade(conn, trade_id, actor_id, actor_role=acc.get("role"), note=note)
 
 
 def ta_complete_void(conn, request_id, ta_id, note=""):
