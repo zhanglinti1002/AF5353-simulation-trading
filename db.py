@@ -263,6 +263,57 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS pending_orders (
+    pending_order_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id         TEXT NOT NULL,
+    group_id           TEXT,
+    order_date         TEXT NOT NULL,
+    ticker             TEXT NOT NULL,
+    side               TEXT NOT NULL,
+    quantity           INTEGER NOT NULL,
+    price              REAL NOT NULL,
+    reference_price    REAL,
+    spread_cost        REAL,
+    impact_cost        REAL,
+    slippage_bps       REAL,
+    fee                REAL NOT NULL DEFAULT 0,
+    trading_log        TEXT,
+    note               TEXT,
+    status             TEXT NOT NULL DEFAULT 'pending',
+    eligible_voters    INTEGER NOT NULL DEFAULT 0,
+    required_approvals INTEGER NOT NULL DEFAULT 1,
+    approvals_count    INTEGER NOT NULL DEFAULT 0,
+    rejections_count   INTEGER NOT NULL DEFAULT 0,
+    exec_trade_id      INTEGER,
+    exec_date          TEXT,
+    failure_reason     TEXT,
+    cancelled_by       TEXT,
+    cancel_reason      TEXT,
+    created_at         TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at         TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS pending_order_votes (
+    order_vote_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    pending_order_id INTEGER NOT NULL,
+    voter_id         TEXT NOT NULL,
+    group_id         TEXT,
+    vote             TEXT NOT NULL CHECK (vote IN ('approve','reject')),
+    note             TEXT,
+    voted_at         TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (pending_order_id, voter_id)
+);
+
+CREATE TABLE IF NOT EXISTS login_sessions (
+    session_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id       TEXT NOT NULL,
+    login_at         TEXT NOT NULL,
+    last_seen_at     TEXT NOT NULL,
+    logout_at        TEXT,
+    duration_seconds REAL NOT NULL DEFAULT 0,
+    user_agent       TEXT
+);
+
 CREATE TABLE IF NOT EXISTS app_settings (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -307,6 +358,9 @@ PG_PK_MAP = {
     "daily_costs": ["account_id", "date"],
     "student_requests": ["request_id"],
     "audit_log": ["audit_id"],
+    "pending_orders": ["pending_order_id"],
+    "pending_order_votes": ["order_vote_id"],
+    "login_sessions": ["session_id"],
 }
 
 
@@ -485,7 +539,8 @@ def create_schema(conn, drop=False):
     if getattr(conn, "dialect", "sqlite") == "postgres":
         tables = list_tables(conn) if not drop else []
         if drop:
-            for t in ["audit_log", "request_messages", "student_requests", "daily_costs",
+            for t in ["login_sessions", "pending_order_votes", "pending_orders", "audit_log", "request_messages",
+                      "student_requests", "daily_costs",
                       "report_files", "asset_cache", "app_settings", "position_lots",
                       "portfolio_daily_class", "portfolio_daily_holdings", "portfolio_daily",
                       "margin_events", "positions_long", "positions_short", "trades",

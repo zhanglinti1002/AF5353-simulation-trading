@@ -26,6 +26,8 @@ import export_data
 import ta_workflow
 import macro_data
 import worldbank_data
+import group_trading
+import activity_tracking
 
 st.set_page_config(page_title="AF5353 Simulation Trading", layout="wide")
 
@@ -521,9 +523,9 @@ def render_news(items, empty_msg="No news available right now."):
     if not items:
         st.info(empty_msg)
         return
-    for it in items:
+
+    def _card(it):
         title = str(it.get("title") or "").strip()
-        link = str(it.get("link") or "").strip()
         src = str(it.get("source") or "").strip()
         pub = str(it.get("published") or "").strip()
         imp = str(it.get("importance") or "Low").strip()
@@ -531,33 +533,40 @@ def render_news(items, empty_msg="No news available right now."):
         summary = str(it.get("summary") or "").strip()
         highlights = it.get("highlights") or []
         t_html = _html.escape(title)
-        if link:
-            title_html = (f'<a href="{_html.escape(link, quote=True)}" target="_blank" rel="noopener noreferrer" '
-                          f'style="color:#1f3864; text-decoration:none; font-size:17px; font-weight:700;">{t_html}</a>')
-        else:
-            title_html = f'<span style="color:#1f3864; font-size:17px; font-weight:700;">{t_html}</span>'
+        # Clicking the title opens Google AI Mode search (free Google search AI page) about this news
+        ai_link = market_extras.google_ai_search_url(title, summary[:300])
+        title_html = (f'<a href="{_html.escape(ai_link, quote=True)}" target="_blank" rel="noopener noreferrer" '
+                      f'title="Open Google AI search about this news" '
+                      f'style="color:#1f3864; text-decoration:none; font-size:14.5px; font-weight:700; '
+                      f'line-height:1.35;">{t_html}</a>')
         summary_html = _highlight_text(summary, highlights) if summary else ""
         chips = ""
         if highlights:
             chips = " ".join(
                 f'<span style="display:inline-block; background:#eef3f9; color:#1f3864; '
-                f'border-radius:10px; padding:2px 8px; margin:3px 4px 0 0; font-size:11px;">{_html.escape(k)}</span>'
+                f'border-radius:9px; padding:2px 7px; margin:3px 4px 0 0; font-size:10.5px;">{_html.escape(k)}</span>'
                 for k in highlights)
-            chips = f'<div style="margin-top:8px;">{chips}</div>'
-        card = f"""
-        <div style="border:1px solid #d6e0ea; border-left:6px solid {color}; border-radius:12px;
-                    padding:14px 16px; margin-bottom:14px; background:rgba(255,255,255,0.95);
-                    box-shadow:0 2px 6px rgba(31,56,100,0.08);">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
-            <div>{title_html}</div>
-            <span class="news-badge" style="background:{color}; white-space:nowrap;">{imp} importance</span>
+            chips = f'<div style="margin-top:7px;">{chips}</div>'
+        return f"""
+        <div style="border:1px solid #d6e0ea; border-left:5px solid {color}; border-radius:11px;
+                    padding:11px 12px; margin-bottom:12px; background:rgba(255,255,255,0.96);
+                    box-shadow:0 2px 5px rgba(31,56,100,0.08); min-height:230px; box-sizing:border-box;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+            <div style="flex:1;">{title_html}</div>
+            <span class="news-badge" style="background:{color}; white-space:nowrap; font-size:10px;">{imp}</span>
           </div>
-          <div style="color:#666; font-size:12px; margin-top:4px;">{_html.escape(src)} · {_html.escape(pub)}</div>
-          <div style="margin-top:10px; line-height:1.6; color:#222; font-size:14px;">{summary_html}</div>
+          <div style="color:#666; font-size:11px; margin-top:4px;">{_html.escape(src)} · {_html.escape(pub)}</div>
+          <div style="margin-top:8px; line-height:1.5; color:#222; font-size:12.3px;">{summary_html}</div>
           {chips}
         </div>
         """
-        st.markdown(card, unsafe_allow_html=True)
+
+    for i in range(0, len(items), 3):
+        row = items[i:i + 3]
+        cols = st.columns(3, gap="small")
+        for col, it in zip(cols, row):
+            with col:
+                st.markdown(_card(it), unsafe_allow_html=True)
 
 
 def _fmt_ratio(label, kind, v):
@@ -1098,21 +1107,35 @@ if "account_id" not in st.session_state:
     if submitted:
         conn = get_conn()
         row = conn.execute("SELECT * FROM accounts WHERE account_id=?", (acc_input.strip(),)).fetchone()
-        conn.close()
         if row is None or not row["password_hash"] or not init_db.verify_password(pw_input, row["password_hash"]):
+            conn.close()
             st.error("Invalid account ID or password.")
         elif not row["active"]:
+            conn.close()
             st.error("Account is inactive.")
         else:
+            sid = None
+            if row["role"] == "student":
+                try:
+                    sid = activity_tracking.start_session(conn, row["account_id"])
+                except Exception:
+                    sid = None
+            conn.close()
             st.session_state["account_id"] = row["account_id"]
             st.session_state["display_name"] = row["display_name"]
             st.session_state["role"] = row["role"]
+            st.session_state["_login_session_id"] = sid
             st.rerun()
     st.stop()
 
 account_id = st.session_state["account_id"]
 conn = get_conn()
 acc = db.get_account(conn, account_id)
+if st.session_state.get("_login_session_id"):
+    try:
+        activity_tracking.touch_session(conn, st.session_state["_login_session_id"])
+    except Exception:
+        pass
 
 # ---------------------------------------------------------------------------
 # Sidebar navigation
@@ -1124,6 +1147,11 @@ st.sidebar.write(f"ID: `{acc['account_id']}` | Role: `{acc['role']}`")
 if acc.get("class_id"):
     st.sidebar.write(f"Class: `{acc.get('class_id')}`")
 if st.sidebar.button("Logout"):
+    if st.session_state.get("_login_session_id"):
+        try:
+            activity_tracking.end_session(conn, st.session_state["_login_session_id"])
+        except Exception:
+            pass
     st.session_state.clear()
     conn.close()
     st.rerun()
@@ -1132,6 +1160,8 @@ pages = ["Dashboard", "Asset Detail", "Macro Indicators", "Global Macro (World B
          "History", "Performance Report", "Class & Group", "Leaderboard"]
 if acc["can_trade"] == 1:
     pages.insert(1, "Trade")
+if acc["role"] == "student":
+    pages.insert(pages.index("Trade") + 1 if "Trade" in pages else 2, "Group Approvals")
 if acc["role"] == "admin":
     pages.insert(-1, "Approvals")
     pages.append("Admin")
@@ -1331,6 +1361,26 @@ elif page == "Trade":
     if acc["can_trade"] != 1:
         st.error("This account can only view the portfolio (trading disabled).")
     else:
+        gt_active = acc["role"] == "student" and group_trading.is_active(conn)
+        gt_group = (acc.get("group_id") or "").strip() if acc["role"] == "student" else ""
+        gt_n, gt_eligible, gt_required = (group_trading.required_approvals_for_group(conn, gt_group)
+                                          if gt_active else (0, 0, 0))
+        gt_flash = st.session_state.pop("_gt_flash", None)
+        if gt_flash:
+            kind, msg = gt_flash
+            (st.success if kind == "success" else st.info if kind == "info" else st.error)(msg)
+        if gt_active:
+            if not gt_group:
+                st.warning("GROUP TRADING IS ACTIVE — but your account has no Group ID assigned. "
+                           "Please contact your instructor before trading.")
+            elif gt_n < 2:
+                st.warning(f"GROUP TRADING IS ACTIVE — your group '{gt_group}' has fewer than 2 students; "
+                           "orders cannot be approved. Contact your instructor.")
+            else:
+                st.warning(f"GROUP TRADING IS ACTIVE — your order will NOT execute immediately. It becomes a pending "
+                           f"order and needs approval by a majority of other group members "
+                           f"({gt_required} of {gt_eligible} other member(s) in group '{gt_group}'). "
+                           "The execution price is frozen at submission time.")
         assets = get_assets(conn)
         latest_date = latest_price_date(conn)
         is_test_account = acc["role"] == "test_student"
@@ -1402,12 +1452,28 @@ elif page == "Trade":
         st.caption(f"Every trade requires a short trading log (minimum {config.TRADING_LOG_MIN_CHARS} characters). "
                    "Log quality (completeness/length) counts toward your composite score.")
 
-        if st.button("Submit trade"):
+        submit_label = "Submit order for group approval" if gt_active else "Submit trade"
+        if st.button(submit_label):
             if trade_date is None:
                 st.error("No price data available.")
             elif len((trading_log or "").strip()) < config.TRADING_LOG_MIN_CHARS:
                 st.error(f"Trading log required: please write at least {config.TRADING_LOG_MIN_CHARS} "
                          "characters explaining why you are trading.")
+            elif gt_active:
+                res = group_trading.submit_pending_order(conn, account_id, ticker, side, int(qty),
+                                                         trading_log.strip())
+                if res.get("success"):
+                    st.session_state["_gt_flash"] = (
+                        "success",
+                        f"Pending order #{res['pending_order_id']} submitted for group approval: "
+                        f"{side} {qty} {ticker} at frozen price ${res['price']:,.4f} "
+                        f"(reference close ${res['reference_price']:,.4f}). "
+                        f"Needs {res['required_approvals']} approval(s) from {res['eligible_voters']} other group member(s). "
+                        "Go to Group Approvals to track it; other group members will vote there."
+                    )
+                    st.rerun()
+                else:
+                    st.error(res.get("error") or "Could not submit pending order.")
             else:
                 res = trading.execute_order(conn, account_id, ticker, side, int(qty), trade_date,
                                             trading_log=trading_log.strip(), require_log=True)
@@ -1434,6 +1500,120 @@ elif page == "Trade":
         st.write("**Current positions (live)**")
         _, holdings = get_portfolio(conn, account_id)
         st.dataframe(holdings, use_container_width=True, hide_index=True)
+
+        if acc["role"] == "student":
+            my_orders = group_trading.list_pending_for_student(conn, account_id)
+            if my_orders:
+                st.subheader("My Group Orders (pending / history)")
+                for o in my_orders[:30]:
+                    votes = group_trading.get_votes(conn, o["pending_order_id"])
+                    title = (f"#{o['pending_order_id']} [{o['status'].upper()}] {o['side']} {o['quantity']} "
+                             f"{o['ticker']} @ ${float(o['price']):,.4f} — {o['order_date']} "
+                             f"({o['approvals_count']}/{o['required_approvals']} approvals)")
+                    with st.expander(title, expanded=(o["status"] == "pending")):
+                        st.write(f"Trading log: {o.get('trading_log') or o.get('note') or ''}")
+                        if o.get("failure_reason"):
+                            st.caption(f"Reason / status: {o['failure_reason']}")
+                        if o.get("exec_date") and o.get("exec_trade_id"):
+                            st.caption(f"Executed on {o['exec_date']} as trade #{o['exec_trade_id']} at frozen price.")
+                        if votes:
+                            st.write("Votes: " + "; ".join(
+                                f"{v['voter_id']} → {v['vote']}" + (f" ({v['note']})" if v.get("note") else "")
+                                for v in votes))
+                        else:
+                            st.caption("No votes yet.")
+                        if o["status"] == "pending":
+                            creason = st.text_input("Cancellation note (optional)", key=f"cancel_note_{o['pending_order_id']}")
+                            if st.button("Cancel pending order", key=f"cancel_order_{o['pending_order_id']}"):
+                                cres = group_trading.cancel_pending_order(conn, o["pending_order_id"], account_id, creason)
+                                if cres.get("success"):
+                                    st.session_state["_gt_flash"] = ("info", f"Pending order #{o['pending_order_id']} cancelled.")
+                                    st.rerun()
+                                else:
+                                    st.error(cres.get("error"))
+
+# ---------------------------------------------------------------------------
+# Group Approvals (students vote on group members' pending orders)
+# ---------------------------------------------------------------------------
+elif page == "Group Approvals":
+    st.subheader("Group Trading — Approvals")
+    gt_flash = st.session_state.pop("_gt_flash", None)
+    if gt_flash:
+        kind, msg = gt_flash
+        (st.success if kind == "success" else st.info if kind == "info" else st.error)(msg)
+    if not group_trading.is_active(conn):
+        st.info("Group trading is not active. Student orders currently execute directly; "
+                "the teacher can enable approval mode in Admin → Start Group Trading.")
+    else:
+        my_group = (acc.get("group_id") or "").strip()
+        if not my_group:
+            st.warning("You have no Group ID assigned. Please contact your instructor.")
+        else:
+            n_mem, eligible, required = group_trading.required_approvals_for_group(conn, my_group)
+            st.caption(f"Your group: **{my_group}** | Members: {n_mem} | To approve an order you need a majority of "
+                       f"other members: **{required} of {eligible}** approval(s). Rejection requires a reason.")
+            queue = group_trading.approval_queue(conn, account_id)
+            st.write("**Pending orders from your group awaiting your vote**")
+            if not queue:
+                st.info("No pending orders need your vote right now. Only other members' orders appear here; "
+                        "you cannot vote on your own orders.")
+            for o in queue:
+                with st.expander(
+                        f"Order #{o['pending_order_id']} — {o.get('proposer_name') or o['account_id']}: "
+                        f"{o['side']} {o['quantity']} {o['ticker']} @ ${float(o['price']):,.4f}", expanded=True):
+                    st.write(f"Submitted: {o['order_date']} | Frozen execution price: **${float(o['price']):,.4f}** "
+                             f"(reference close ${float(o.get('reference_price') or o['price']):,.4f})")
+                    st.write(f"Trading log: {o.get('trading_log') or ''}")
+                    st.caption(f"Approvals: {o['approvals_count']}/{o['required_approvals']} required | "
+                               f"Rejections: {o['rejections_count']} | Eligible other members: {o['eligible_voters']}")
+                    votes = group_trading.get_votes(conn, o["pending_order_id"])
+                    if votes:
+                        st.caption("Votes so far: " + "; ".join(
+                            f"{v['voter_id']} → {v['vote']}" + (f" ({v['note']})" if v.get("note") else "")
+                            for v in votes))
+                    note = st.text_input("Note / reason (required for rejection)", key=f"gt_vote_note_{o['pending_order_id']}")
+                    vc1, vc2 = st.columns(2)
+                    if vc1.button("Approve order", key=f"gt_approve_{o['pending_order_id']}"):
+                        res = group_trading.cast_vote(conn, o["pending_order_id"], account_id, "approve", note)
+                        if res.get("success"):
+                            st.session_state["_gt_flash"] = ("success", res.get("message") or "Vote recorded.")
+                            st.rerun()
+                        else:
+                            st.error(res.get("error"))
+                    if vc2.button("Reject order", key=f"gt_reject_{o['pending_order_id']}"):
+                        if not note.strip():
+                            st.error("Please write a reason in the note box before rejecting.")
+                        else:
+                            res = group_trading.cast_vote(conn, o["pending_order_id"], account_id, "reject", note)
+                            if res.get("success"):
+                                st.session_state["_gt_flash"] = ("info", res.get("message") or "Rejection recorded.")
+                                st.rerun()
+                            else:
+                                st.error(res.get("error"))
+            st.markdown("---")
+            st.write("**All group orders and vote history**")
+            hist = group_trading.list_group_orders(conn, my_group)
+            if not hist:
+                st.info("No group orders yet.")
+            for o in hist:
+                status_icon = {"pending": "⏳", "executed": "✅", "rejected": "❌", "cancelled": "🚫", "failed": "⚠️"}.get(o["status"], "")
+                with st.expander(
+                        f"{status_icon} #{o['pending_order_id']} [{o['status']}] {o['account_id']} "
+                        f"{o['side']} {o['quantity']} {o['ticker']} @ ${float(o['price']):,.4f} — "
+                        f"{o['approvals_count']}/{o['required_approvals']} approvals"):
+                    st.write(f"Order date: {o['order_date']} | Trading log: {o.get('trading_log') or ''}")
+                    if o.get("exec_date"):
+                        st.caption(f"Execution date: {o['exec_date']} | Trade ID: {o.get('exec_trade_id') or '-'}")
+                    if o.get("failure_reason"):
+                        st.caption(f"Reason: {o['failure_reason']}")
+                    if o.get("cancel_reason"):
+                        st.caption(f"Cancellation note: {o['cancel_reason']}")
+                    if o["votes"]:
+                        for v in o["votes"]:
+                            st.caption(f"{v['voted_at']} · {v['voter_id']} → {v['vote']}"
+                                       + (f" · {v['note']}" if v.get("note") else ""))
+                    else:
+                        st.caption("No votes yet.")
 
 # ---------------------------------------------------------------------------
 # History
@@ -1951,12 +2131,59 @@ elif page == "Approvals":
 # ---------------------------------------------------------------------------
 elif page == "Admin":
     st.subheader("Admin / Teacher Panel")
+    if "_admin_gt_msg" in st.session_state:
+        kind, msg = st.session_state.pop("_admin_gt_msg")
+        (st.success if kind == "success" else st.info if kind == "info" else st.warning)(msg)
+    st.markdown("### Group Trading Control")
+    gt_active = group_trading.is_active(conn)
+    phase_date = db.get_setting(conn, "group_phase_start_date", "") or "not set"
+    gc1, gc2, gc3, gc4 = st.columns([1.2, 1.4, 1.2, 1.2])
+    gc1.metric("Group Trading", "ACTIVE" if gt_active else "OFF")
+    gc2.metric("Group phase start date", phase_date)
+    with gc3:
+        st.write("")
+        if st.button("Start Group Trading", type="primary", key="admin_start_gt", disabled=gt_active,
+                     use_container_width=True):
+            res = group_trading.start_group_trading(conn, account_id, acc.get("role") or "admin")
+            msg = (f"Group Trading started. Group phase start date set to {res['phase_date']}. "
+                   "Student orders now require majority approval from other group members.")
+            warns = res.get("warnings") or []
+            if warns:
+                msg += " Warnings: " + " ".join(warns)
+                st.session_state["_admin_gt_msg"] = ("warning", msg)
+            else:
+                st.session_state["_admin_gt_msg"] = ("success", msg)
+            st.rerun()
+    with gc4:
+        st.write("")
+        if st.button("Stop Group Trading", key="admin_stop_gt", disabled=not gt_active,
+                     use_container_width=True):
+            group_trading.stop_group_trading(conn, account_id, acc.get("role") or "admin")
+            st.session_state["_admin_gt_msg"] = ("info", "Group Trading stopped. Student orders execute directly again; "
+                                                "the group phase start date is kept.")
+            st.rerun()
+    if not gt_active:
+        st.caption("When you press Start Group Trading: the group phase start date becomes today, and each student "
+                   "order must be approved by a majority of other members in the student's Group ID. "
+                   "Assign Class/Group IDs in the Settings tab first. Groups need at least 2 students.")
+    warnings_now = group_trading.group_warnings(conn)
+    for w in warnings_now:
+        st.warning(w)
     tabs = st.tabs(["Accounts", "Student Portfolio", "By Asset", "Margin Events",
-                    "Daily Close", "Export", "Settings"])
+                    "Daily Close", "Export", "Settings", "Group Trading", "All Reports",
+                    "Login Activity"])
 
     with tabs[0]:
         accounts = get_accounts(conn)
         latest_snaps = get_leaderboard(conn)
+        try:
+            act_df = activity_tracking.student_activity_summary(conn)
+            if len(act_df):
+                act_cols = act_df[["Student ID", "Last Login", "Total Online Time", "Online Now"]].rename(
+                    columns={"Student ID": "account_id"})
+                latest_snaps = latest_snaps.merge(act_cols, on="account_id", how="left")
+        except Exception:
+            pass
         st.dataframe(latest_snaps, use_container_width=True, hide_index=True)
 
     with tabs[1]:
@@ -2121,5 +2348,85 @@ elif page == "Admin":
                 st.rerun()
             except Exception as e:
                 st.error(f"Invalid JSON: {e}")
+
+    with tabs[7]:
+        st.write("**Group orders — pending and history**")
+        st.caption("Orders submitted by students while Group Trading is active. Other group members vote; "
+                   "a strict majority of the other members is required to execute at the frozen order price.")
+        all_orders = group_trading.list_all_orders(conn)
+        if not all_orders:
+            st.info("No group orders yet.")
+        else:
+            counts = pd.Series([o["status"] for o in all_orders]).value_counts().to_dict()
+            st.caption("Status summary: " + " | ".join(f"{k}: {v}" for k, v in counts.items()))
+            odf = pd.DataFrame([{
+                "Order": o["pending_order_id"], "Group": o.get("group_id"), "Student": o["account_id"],
+                "Name": o.get("proposer_name"), "Date": o["order_date"], "Ticker": o["ticker"],
+                "Side": o["side"], "Qty": o["quantity"], "Frozen Price": round(float(o["price"]), 4),
+                "Status": o["status"], "Approvals": f"{o['approvals_count']}/{o['required_approvals']}",
+                "Rejections": o["rejections_count"], "Exec Date": o.get("exec_date"),
+                "Trade ID": o.get("exec_trade_id"), "Reason": o.get("failure_reason") or o.get("cancel_reason") or "",
+                "Trading Log": o.get("trading_log") or "",
+            } for o in all_orders])
+            st.dataframe(odf, use_container_width=True, hide_index=True)
+            for o in all_orders[:50]:
+                if o["votes"]:
+                    with st.expander(f"Order #{o['pending_order_id']} — votes & notes"):
+                        for v in o["votes"]:
+                            st.caption(f"{v['voted_at']} · {v['voter_id']} → {v['vote']}"
+                                       + (f" · {v['note']}" if v.get("note") else ""))
+
+    with tabs[8]:
+        st.write("**All Students & Groups Performance Report**")
+        st.caption("Combined PDF report for the teacher: executive summary, class performance summary, "
+                   "group performance summary, all-student ranking and methodology. "
+                   "Individual student PDF reports are available in Admin → Student Portfolio.")
+        if st.button("Generate All Students & Groups PDF Report", key="gen_all_report"):
+            with st.spinner("Generating class & group report…"):
+                try:
+                    st.session_state["_all_report_pdf"] = report_pdf.generate_class_group_report_pdf(conn)
+                    st.success("Class & group report generated.")
+                except Exception as e:
+                    st.error(f"Could not generate report: {type(e).__name__}: {e}")
+        if st.session_state.get("_all_report_pdf"):
+            st.download_button(
+                "Download All Students & Groups PDF Report",
+                data=st.session_state["_all_report_pdf"],
+                file_name="class_group_performance_report.pdf",
+                mime="application/pdf",
+                key="dl_all_report",
+            )
+
+    with tabs[9]:
+        st.write("**Student Login Activity**")
+        st.caption("Last login time, total online duration (sum of login sessions), and current online status "
+                   "(online = active within the last 5 minutes and not logged out).")
+        try:
+            adf = activity_tracking.student_activity_summary(conn)
+        except Exception as e:
+            adf = pd.DataFrame()
+            st.error(f"Could not load login activity: {e}")
+        if len(adf):
+            disp_cols = ["Student ID", "Name", "Class", "Group", "Last Login", "Total Online Time",
+                         "Sessions", "Online Now"]
+            st.dataframe(adf[disp_cols], use_container_width=True, hide_index=True)
+            st.download_button("Download login activity CSV",
+                               data=adf.to_csv(index=False).encode("utf-8"),
+                               file_name="student_login_activity.csv", mime="text/csv",
+                               key="dl_login_activity")
+        else:
+            st.info("No student login activity yet.")
+        with st.expander("Recent login sessions (latest 200)"):
+            try:
+                rec = activity_tracking.recent_sessions(conn, limit=200)
+                if rec:
+                    rdf = pd.DataFrame(rec)[["session_id", "account_id", "display_name", "login_at",
+                                            "last_seen_at", "logout_at", "duration"]]
+                    rdf.columns = ["Session", "Student ID", "Name", "Login At", "Last Seen", "Logout At", "Duration"]
+                    st.dataframe(rdf, use_container_width=True, hide_index=True)
+                else:
+                    st.info("No sessions recorded yet.")
+            except Exception as e:
+                st.info(f"No session details: {e}")
 
 conn.close()

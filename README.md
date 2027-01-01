@@ -132,3 +132,19 @@ python scripts/fetch_prices_direct.py   # fast direct Yahoo chart API fallback
 - TEST001 / test_student: monthly report only — monthly performance table (month, end value, monthly P&L, monthly return, cumulative return, benchmark return, active return); no daily table pages.
 - Trades page only added when trades exist; otherwise noted in Methodology. Methodology covers benchmark, execution costs, FIFO P&L, financing costs, metric formulas and disclosures.
 - PDFs validated with PyMuPDF/pypdf; sizes reduced (S001 ~0.5MB/18 pages, TEST001 ~0.3MB/8 pages).
+
+## Group Trading approval workflow & teacher combined report
+
+- Teacher Admin page has **Group Trading Control**: **Start Group Trading** sets the group phase start date to today and enables approval mode; **Stop Group Trading** disables approval mode (group phase date is kept).
+- When active, every student order becomes a **pending order** (`pending_orders`) with execution price frozen at submission time (latest close + spread + temporary impact). Other group members vote via the student **Group Approvals** page.
+- Required approval = strict majority of the other group members: `floor((N-1)/2)+1` (group of 2 -> 1, group of 3 -> 2, group of 4 -> 2, group of 5 -> 3). All members' orders require approval; a student cannot vote on their own order; non-group members cannot vote.
+- Reject requires a written reason (`pending_order_votes`). A student may cancel their own pending order. If majority approval is impossible (enough rejections or all voted without majority), the order is rejected. Approved orders execute at the **frozen submission price** regardless of approval time, using the existing FIFO/spread/impact/margin engine; if execution fails (e.g. cash changed), the order is marked failed with a reason.
+- All submissions, votes, rejections, cancellations and executions are recorded in `audit_log`; teacher can view all pending/historical group orders in Admin → **Group Trading** tab.
+- Teacher combined PDF report: Admin → **All Reports** → **Generate All Students & Groups PDF Report** (`report_pdf.generate_class_group_report_pdf`) produces Executive Summary, Class Performance Summary, Group Performance Summary, All Students Performance Ranking (paginated) and Methodology. Existing individual student PDF reports remain available in Admin → Student Portfolio.
+- Tests added: `tests/test_group_trading.py` (submission, frozen price after price changes, majority voting, rejection reasons, cancellation, 2-member group, report PDF, start/stop toggle); all tests passing.
+
+## Login activity tracking + 3-column news cards + Google AI search links
+
+- `login_sessions` table + `scripts/activity_tracking.py`: records each student login session (`login_at`, `last_seen_at`, `logout_at`, `duration_seconds`). App touches the session on page activity (15s throttle) and closes it on Logout. Admin → **Login Activity** tab (and Accounts tab) shows last login, total online time, session count, Online Now (active within 5 minutes and not logged out), download CSV, and recent sessions.
+- News cards are now displayed in a **3-column grid** (`render_news` uses `st.columns(3)` per row). Clicking a news title opens the free **Google AI Mode search page** (`https://www.google.com/search?q=...&udm=50&hl=en`) built from the title + summary, instead of the original article link; no Gemini API is used.
+- Tests extended in `tests/test_group_trading.py` (activity tracking sessions + Google AI URL).
