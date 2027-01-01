@@ -1,0 +1,11 @@
+pandas
+numpy
+streamlit
+yfinance
+requests
+openpyxl
+psycopg2-binary
+python-dotenv
+matplotlib
+scipy
+plotly

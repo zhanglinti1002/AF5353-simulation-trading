@@ -1,0 +1,103 @@
+ticker,name,asset_type,category,country_or_sector,asset_class,sector,style,allow_long,allow_short,spread_bps,liquidity_tier,adv_usd,benchmark_included,benchmark_class,benchmark_index,market_focus
+AAPL,Apple Inc,stock,stock_us,Technology Hardware,US Equity,Technology Hardware,Individual Stock,1,0,6.0,high,1000000000.0,1,US Equity,,
+AGG,iShares Core U.S. Aggregate Bond ETF,ETF,asset_class_us_bond,U.S. aggregate bonds,Fixed Income,Bonds,Broad Market,1,1,4.0,high,1000000000.0,1,Fixed Income,Bloomberg U.S. Aggregate Bond Index,Fixed income — U.S. aggregate bonds
+BIL,BIL ETF (State Street SPDR),ETF,macro_cash,United States,Cash,Cash,Broad Market,1,1,4.0,high,1000000000.0,0,Cash,Bloomberg 1-3 Month U.S. Treasury Bill Index,US cash / Treasury bills (money market)
+BND,BND ETF (Vanguard),ETF,macro_investmentgradebonds,United States,Fixed Income,Fixed Income,Broad Market,1,1,4.0,high,1000000000.0,0,Fixed Income,Bloomberg U.S. Aggregate Float Adjusted Index,Fixed income — United States
+CNYA,iShares MSCI China A ETF,ETF,country,China A-shares,International Equity,China A-shares,Country,1,0,15.0,low,40000000.0,1,International Equity,MSCI China A Inclusion Index,China A-share equity
+COMT,COMT ETF (iShares BlackRock),ETF,macro_commodities,United States,Commodities,Commodities,Broad Market,1,1,15.0,low,40000000.0,0,Commodities,S&P GSCI Dynamic Roll Commodity Index,Broad commodity futures
+DBC,DBC ETF (Invesco),ETF,macro_commodities,United States,Commodities,Commodities,Broad Market,1,1,4.0,high,1000000000.0,0,Commodities,DBIQ Optimum Yield Diversified Commodity Index,Broad commodity futures
+EIDO,iShares MSCI Indonesia ETF,ETF,country,Indonesia,International Equity,Indonesia,Country,1,0,15.0,low,40000000.0,1,International Equity,MSCI Indonesia Index,Indonesia equity
+EMB,iShares J.P. Morgan USD Emerging Markets Bond ETF,ETF,asset_class_us_bond,Emerging market USD bonds,Fixed Income,Bonds,Broad Market,1,1,15.0,low,40000000.0,1,Fixed Income,J.P. Morgan USD Emerging Markets Bond Index (EMBI Global Core),Fixed income — Emerging market USD bonds
+EWA,iShares MSCI Australia ETF,ETF,country,Australia,International Equity,Australia,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI Australia Index,Australia equity
+EWC,iShares MSCI Canada ETF,ETF,country,Canada,International Equity,Canada,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI Canada Index,Canada equity
+EWG,iShares MSCI Germany ETF,ETF,country,Germany,International Equity,Germany,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI Germany Index,Germany equity
+EWH,iShares MSCI Hong Kong ETF,ETF,country,Hong Kong,International Equity,Hong Kong,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI Hong Kong Index,Hong Kong equity
+EWI,iShares MSCI Italy ETF,ETF,country,Italy,International Equity,Italy,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI Italy Index,Italy equity
+EWJ,iShares MSCI Japan ETF,ETF,country,Japan,International Equity,Japan,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI Japan Index,Japan equity
+EWM,iShares MSCI Malaysia ETF,ETF,country,Malaysia,International Equity,Malaysia,Country,1,0,15.0,low,40000000.0,1,International Equity,MSCI Malaysia Index,Malaysia equity
+EWQ,iShares MSCI France ETF,ETF,country,France,International Equity,France,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI France Index,France equity
+EWT,iShares MSCI Taiwan ETF,ETF,country,Taiwan,International Equity,Taiwan,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI Taiwan Index,Taiwan equity
+EWU,iShares MSCI United Kingdom ETF,ETF,country,United Kingdom,International Equity,United Kingdom,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI United Kingdom Index,United Kingdom equity
+EWW,iShares MSCI Mexico ETF,ETF,country,Mexico,International Equity,Mexico,Country,1,0,15.0,low,40000000.0,1,International Equity,MSCI Mexico Index,Mexico equity
+EWY,iShares MSCI South Korea ETF,ETF,country,South Korea,International Equity,South Korea,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI South Korea Index,South Korea equity
+EWZ,iShares MSCI Brazil ETF,ETF,country,Brazil,International Equity,Brazil,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI Brazil Index,Brazil equity
+EZA,iShares MSCI South Africa ETF,ETF,country,South Africa,International Equity,South Africa,Country,1,0,15.0,low,40000000.0,1,International Equity,MSCI South Africa Index,South Africa equity
+FXI,iShares China Large-Cap ETF,ETF,country,China large cap,International Equity,China large cap,Country,1,1,8.0,medium,200000000.0,1,International Equity,FTSE China 50 Index,China large-cap equity
+GLD,GLD ETF (State Street SPDR),ETF,macro_gold,United States,Gold,Gold,Broad Market,1,1,4.0,high,1000000000.0,0,Gold,Gold bullion spot price,Gold / precious metals commodity
+GOVT,GOVT ETF (iShares BlackRock),ETF,macro_treasurybonds,United States,Fixed Income,Fixed Income,Broad Market,1,1,4.0,high,1000000000.0,0,Fixed Income,ICE U.S. Treasury Core Bond Index,Fixed income — United States
+GSG,GSG ETF (iShares BlackRock),ETF,macro_commodities,United States,Commodities,Commodities,Broad Market,1,1,4.0,high,1000000000.0,0,Commodities,S&P GSCI Commodity Index (Total Return),Broad commodity futures
+GSLC,Goldman Sachs ActiveBeta US Large Cap Equity ETF,ETF,style,United States,US Equity,US Equity,Multifactor,1,1,15.0,low,40000000.0,1,US Equity,Goldman Sachs ActiveBeta U.S. Large Cap Equity Index,US equity — Multifactor style
+HYG,iShares iBoxx $ High Yield Corporate Bond ETF,ETF,asset_class_us_bond,U.S. high yield corporate bonds,Fixed Income,Bonds,Broad Market,1,1,4.0,high,1000000000.0,1,Fixed Income,Markit iBoxx $ Liquid High Yield Index,Fixed income — U.S. high yield corporate bonds
+IAU,iShares Gold Trust,ETF,asset_class_commodity,Gold,Gold,Gold,Commodity,1,1,4.0,high,1000000000.0,1,Gold,Gold bullion spot price,Gold / precious metals commodity
+IAUM,IAUM ETF (iShares BlackRock),ETF,macro_gold,United States,Gold,Gold,Broad Market,1,1,15.0,low,40000000.0,0,Gold,Gold bullion spot price,Gold / precious metals commodity
+IBIT,iShares Bitcoin Trust ETF,ETF,asset_class_crypto,Bitcoin,Alternatives,Alternatives,Crypto,1,0,15.0,low,40000000.0,0,Alternatives,Bitcoin price (CME CF Bitcoin Reference Rate),Bitcoin / crypto asset
+IDU,iShares U.S. Utilities ETF,ETF,sector_us,Utilities,US Equity,Utilities,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Utilities Index,US Utilities sector equity
+IEF,iShares 7-10 Year Treasury Bond ETF,ETF,asset_class_us_bond,U.S. intermediate Treasuries,Fixed Income,Bonds,Broad Market,1,1,4.0,high,1000000000.0,1,Fixed Income,ICE U.S. Treasury 7-10 Year Bond Index,Fixed income — U.S. intermediate Treasuries
+IEFA,iShares Core MSCI EAFE ETF,ETF,country,Developed markets ex-US,International Equity,Developed markets ex-US,Country,1,1,4.0,high,1000000000.0,1,International Equity,MSCI EAFE IMI Index,Developed markets ex-US equity
+IEMG,iShares Core MSCI Emerging Markets ETF,ETF,country,Emerging markets,International Equity,Emerging markets,Country,1,1,4.0,high,1000000000.0,1,International Equity,MSCI Emerging Markets IMI Index,Emerging markets equity
+IJH,iShares Core S&P Mid-Cap ETF,ETF,style,United States,US Equity,US Equity,Mid Size,1,1,8.0,medium,200000000.0,1,US Equity,S&P MidCap 400 Index,US Mid Size equity
+IJR,iShares Core S&P Small-Cap ETF,ETF,style,United States,US Equity,US Equity,Small Size,1,1,8.0,medium,200000000.0,1,US Equity,S&P SmallCap 600 Index,US Small Size equity
+INDA,iShares MSCI India ETF,ETF,country,India,International Equity,India,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI India Index,India equity
+IVV,iShares Core S&P 500 ETF,ETF,country_us,United States,US Equity,US Equity,Broad Market,1,1,4.0,high,1000000000.0,1,US Equity,S&P 500 Index,US equity — Broad Market style
+IWD,iShares Russell 1000 Value ETF,ETF,style,United States,US Equity,US Equity,Value,1,1,8.0,medium,200000000.0,1,US Equity,Russell 1000 Value Index,US equity — Value style
+IWF,iShares Russell 1000 Growth ETF,ETF,style,United States,US Equity,US Equity,Growth,1,1,8.0,medium,200000000.0,1,US Equity,Russell 1000 Growth Index,US equity — Growth style
+IWM,iShares Russell 2000 ETF,ETF,country_us,United States small cap,US Equity,US Equity,Small Size,1,1,8.0,medium,200000000.0,1,US Equity,Russell 2000 Index,US Small Size equity
+IYC,iShares U.S. Consumer Discretionary ETF,ETF,sector_us,Consumer Discretionary,US Equity,Consumer Discretionary,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Consumer Services Index,US Consumer Discretionary sector equity
+IYE,iShares U.S. Energy ETF,ETF,sector_us,Energy,US Equity,Energy,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Oil & Gas Index,US Energy sector equity
+IYF,iShares U.S. Financials ETF,ETF,sector_us,Financials,US Equity,Financials,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Financials Index,US Financials sector equity
+IYH,iShares U.S. Healthcare ETF,ETF,sector_us,Healthcare,US Equity,Healthcare,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Health Care Index,US Healthcare sector equity
+IYJ,iShares U.S. Industrials ETF,ETF,sector_us,Industrials,US Equity,Industrials,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Industrials Index,US Industrials sector equity
+IYK,iShares U.S. Consumer Staples ETF,ETF,sector_us,Consumer Staples,US Equity,Consumer Staples,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Consumer Goods Index,US Consumer Staples sector equity
+IYM,iShares U.S. Materials ETF,ETF,sector_us,Materials,US Equity,Materials,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Basic Materials Index,US Materials sector equity
+IYR,iShares U.S. Real Estate ETF,ETF,sector_us,Real Estate,Real Estate,Real Estate,Sector,1,1,8.0,medium,200000000.0,1,Real Estate,Dow Jones U.S. Real Estate Index,US real estate / REITs
+IYW,iShares U.S. Technology ETF,ETF,sector_us,Information Technology,US Equity,Information Technology,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Technology Index,US Information Technology sector equity
+IYZ,iShares U.S. Telecommunications ETF,ETF,sector_us,Telecommunications,US Equity,Telecommunications,Sector,1,1,15.0,low,40000000.0,1,US Equity,Dow Jones U.S. Telecommunications Index,US Telecommunications sector equity
+JNK,JNK ETF (State Street SPDR),ETF,macro_highyieldbonds,United States,Fixed Income,Fixed Income,Broad Market,1,1,15.0,low,40000000.0,0,Fixed Income,Bloomberg U.S. High Yield Very Liquid Index,Fixed income — United States
+KO,The Coca-Cola Company,stock,stock_us,Beverages,US Equity,Beverages,Individual Stock,1,0,6.0,high,1000000000.0,1,US Equity,,
+LQD,iShares iBoxx $ Investment Grade Corporate Bond ETF,ETF,asset_class_us_bond,U.S. investment grade corporate bonds,Fixed Income,Bonds,Broad Market,1,1,4.0,high,1000000000.0,1,Fixed Income,Markit iBoxx $ Liquid Investment Grade Index,Fixed income — U.S. investment grade corporate bonds
+LRGF,iShares MSCI USA Multifactor ETF,ETF,style,United States,US Equity,US Equity,Multifactor,1,1,15.0,low,40000000.0,1,US Equity,MSCI USA Diversified Multiple-Factor Index,US equity — Multifactor style
+MCHI,iShares MSCI China ETF,ETF,country,China,International Equity,China,Country,1,1,8.0,medium,200000000.0,1,International Equity,MSCI China Index,China equity
+MOAT,VanEck Morningstar Wide Moat ETF,ETF,style,United States,US Equity,US Equity,Quality,1,1,15.0,low,40000000.0,1,US Equity,Morningstar Wide Moat Focus Index,US equity — Quality style
+MTUM,iShares MSCI USA Momentum Factor ETF,ETF,style,United States,US Equity,US Equity,Momentum,1,1,8.0,medium,200000000.0,1,US Equity,MSCI USA Momentum Index,US equity — Momentum style
+PDBC,PDBC ETF (Invesco),ETF,macro_commodities,United States,Commodities,Commodities,Broad Market,1,1,15.0,low,40000000.0,0,Commodities,DBIQ Optimum Yield Diversified Commodity Index,Broad commodity futures
+QUAL,iShares MSCI USA Quality Factor ETF,ETF,style,United States,US Equity,US Equity,Quality,1,1,8.0,medium,200000000.0,1,US Equity,MSCI USA Quality Index,US equity — Quality style
+SCHD,Schwab US Dividend Equity ETF,ETF,style,United States,US Equity,US Equity,Dividend,1,1,8.0,medium,200000000.0,1,US Equity,Dow Jones U.S. Dividend 100 Index,US equity — Dividend style
+SCHH,SCHH ETF (Charles Schwab),ETF,macro_realestate,United States,Real Estate,Real Estate,Broad Market,1,1,15.0,low,40000000.0,0,Real Estate,Dow Jones U.S. Select REIT Index,US real estate / REITs
+SGOV,SGOV ETF (iShares BlackRock),ETF,macro_cash,United States,Cash,Cash,Broad Market,1,1,4.0,high,1000000000.0,0,Cash,ICE 0-3 Month U.S. Treasury Bill Index,US cash / Treasury bills (money market)
+SHV,SHV ETF (iShares BlackRock),ETF,macro_cash,United States,Cash,Cash,Broad Market,1,1,4.0,high,1000000000.0,0,Cash,ICE Short U.S. Treasury Securities Index,US cash / Treasury bills (money market)
+SHY,SHY ETF (iShares BlackRock),ETF,macro_treasurybonds,United States,Fixed Income,Fixed Income,Broad Market,1,1,4.0,high,1000000000.0,0,Fixed Income,ICE U.S. Treasury 1-3 Year Bond Index,Fixed income — United States
+SLV,iShares Silver Trust,ETF,asset_class_commodity,Silver,Commodities,Commodities,Commodity,1,1,4.0,high,1000000000.0,1,Commodities,Silver bullion spot price,Silver / precious metals commodity
+SPHB,Invesco S&P 500 High Beta ETF,ETF,style,United States,US Equity,US Equity,High Beta,1,1,8.0,medium,200000000.0,1,US Equity,S&P 500 High Beta Index,US equity — High Beta style
+SPHQ,Invesco S&P 500 Quality ETF,ETF,style,United States,US Equity,US Equity,Quality,1,1,15.0,low,40000000.0,1,US Equity,S&P 500 Quality Index,US equity — Quality style
+SPLV,Invesco S&P 500 Low Volatility ETF,ETF,style,United States,US Equity,US Equity,Low Volatility,1,1,8.0,medium,200000000.0,1,US Equity,S&P 500 Low Volatility Index,US equity — Low Volatility style
+SPMO,Invesco S&P 500 Momentum ETF,ETF,style,United States,US Equity,US Equity,Momentum,1,1,15.0,low,40000000.0,1,US Equity,S&P 500 Momentum Index,US equity — Momentum style
+SPY,SPDR S&P 500 ETF Trust,ETF,style,United States,US Equity,US Equity,Large Cap / Market Core,1,1,4.0,high,1000000000.0,1,US Equity,S&P 500 Index,US Large Cap / Market Core equity
+THD,iShares MSCI Thailand ETF,ETF,country,Thailand,International Equity,Thailand,Country,1,0,15.0,low,40000000.0,1,International Equity,MSCI Thailand Index,Thailand equity
+TIP,iShares TIPS Bond ETF,ETF,asset_class_us_bond,U.S. inflation-protected bonds,Fixed Income,Bonds,Broad Market,1,1,15.0,low,40000000.0,1,Fixed Income,Bloomberg U.S. TIPS Index,Fixed income — U.S. inflation-protected bonds
+TLT,iShares 20+ Year Treasury Bond ETF,ETF,asset_class_us_bond,U.S. long-term Treasuries,Fixed Income,Bonds,Broad Market,1,1,4.0,high,1000000000.0,1,Fixed Income,ICE U.S. Treasury 20+ Year Bond Index,Fixed income — U.S. long-term Treasuries
+TSLA,Tesla Inc,stock,stock_us,Automobiles & Electric Vehicles,US Equity,Automobiles & Electric Vehicles,Individual Stock,1,0,6.0,high,1000000000.0,1,US Equity,,
+TUR,iShares MSCI Turkey ETF,ETF,country,Turkey,International Equity,Turkey,Country,1,0,15.0,low,40000000.0,1,International Equity,MSCI Turkey Index,Turkey equity
+USMV,iShares MSCI USA Min Vol Factor ETF,ETF,style,United States,US Equity,US Equity,Low Volatility,1,1,8.0,medium,200000000.0,1,US Equity,MSCI USA Minimum Volatility Index,US equity — Low Volatility style
+USO,United States Oil Fund LP,ETF,asset_class_commodity,Crude oil,Commodities,Commodities,Commodity,1,0,15.0,low,40000000.0,1,Commodities,Front-month WTI crude oil futures,Crude oil futures commodity
+VGIT,VGIT ETF (Vanguard),ETF,macro_treasurybonds,United States,Fixed Income,Fixed Income,Broad Market,1,1,4.0,high,1000000000.0,0,Fixed Income,Bloomberg U.S. Treasury 3-10 Year Float Adjusted Index,Fixed income — United States
+VGLT,VGLT ETF (Vanguard),ETF,macro_treasurybonds,United States,Fixed Income,Fixed Income,Broad Market,1,1,4.0,high,1000000000.0,0,Fixed Income,Bloomberg U.S. Long Treasury Float Adjusted Index,Fixed income — United States
+VLUE,iShares MSCI USA Value Factor ETF,ETF,style,United States,US Equity,US Equity,Value,1,1,15.0,low,40000000.0,1,US Equity,MSCI USA Value Factor Index,US equity — Value style
+VNQ,VNQ ETF (Vanguard),ETF,macro_realestate,United States,Real Estate,Real Estate,Broad Market,1,1,8.0,medium,200000000.0,0,Real Estate,MSCI US Investable Market Real Estate 25/50 Index,US real estate / REITs
+VOO,VOO ETF (Vanguard),ETF,macro_equities,United States,US Equity,US Equity,Broad Market,1,1,4.0,high,1000000000.0,0,US Equity,S&P 500 Index,US equity — Broad Market style
+VTI,VTI ETF (Vanguard),ETF,macro_equities,United States,US Equity,US Equity,Broad Market,1,1,4.0,high,1000000000.0,0,US Equity,CRSP US Total Market Index,US equity — Broad Market style
+VTV,Vanguard Value ETF,ETF,style,United States,US Equity,US Equity,Value,1,1,8.0,medium,200000000.0,1,US Equity,CRSP US Large Cap Value Index,US equity — Value style
+VUG,Vanguard Growth ETF,ETF,style,United States,US Equity,US Equity,Growth,1,1,8.0,medium,200000000.0,1,US Equity,CRSP US Large Cap Growth Index,US equity — Growth style
+VV,Vanguard Large-Cap ETF,ETF,style,United States,US Equity,US Equity,Large Cap / Market Core,1,1,15.0,low,40000000.0,1,US Equity,CRSP US Large Cap Index,US Large Cap / Market Core equity
+VYM,Vanguard High Dividend Yield ETF,ETF,style,United States,US Equity,US Equity,Dividend,1,1,8.0,medium,200000000.0,1,US Equity,FTSE High Dividend Yield Index,US equity — Dividend style
+WMT,Walmart Inc,stock,stock_us,Consumer Staples Retail,US Equity,Consumer Staples Retail,Individual Stock,1,0,6.0,high,1000000000.0,1,US Equity,,
+XLB,Materials Select Sector SPDR ETF,ETF,sector_us,Materials,US Equity,Materials,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Materials Select Sector Index,US Materials sector equity
+XLC,CommunicationServices Select Sector SPDR ETF,ETF,sector_us,CommunicationServices,US Equity,CommunicationServices,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Communication Services Select Sector Index,US CommunicationServices sector equity
+XLE,Energy Select Sector SPDR ETF,ETF,sector_us,Energy,US Equity,Energy,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Energy Select Sector Index,US Energy sector equity
+XLF,Financials Select Sector SPDR ETF,ETF,sector_us,Financials,US Equity,Financials,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Financials Select Sector Index,US Financials sector equity
+XLI,Industrials Select Sector SPDR ETF,ETF,sector_us,Industrials,US Equity,Industrials,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Industrials Select Sector Index,US Industrials sector equity
+XLK,Technology Select Sector SPDR ETF,ETF,sector_us,Technology,US Equity,Technology,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Technology Select Sector Index,US Technology sector equity
+XLP,ConsumerStaples Select Sector SPDR ETF,ETF,sector_us,ConsumerStaples,US Equity,ConsumerStaples,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Consumer Staples Select Sector Index,US ConsumerStaples sector equity
+XLRE,RealEstate Select Sector SPDR ETF,ETF,sector_us,RealEstate,Real Estate,Real Estate,Sector,1,1,8.0,medium,200000000.0,1,Real Estate,Real Estate Select Sector Index,US real estate / REITs
+XLU,Utilities Select Sector SPDR ETF,ETF,sector_us,Utilities,US Equity,Utilities,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Utilities Select Sector Index,US Utilities sector equity
+XLV,HealthCare Select Sector SPDR ETF,ETF,sector_us,HealthCare,US Equity,HealthCare,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Health Care Select Sector Index,US HealthCare sector equity
+XLY,ConsumerDiscretionary Select Sector SPDR ETF,ETF,sector_us,ConsumerDiscretionary,US Equity,ConsumerDiscretionary,Sector,1,1,8.0,medium,200000000.0,1,US Equity,Consumer Discretionary Select Sector Index,US ConsumerDiscretionary sector equity
