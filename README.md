@@ -123,3 +123,12 @@ python scripts/fetch_prices_direct.py   # fast direct Yahoo chart API fallback
 - **Global Macro (World Bank)** page: 18 World Development Indicators (`scripts/worldbank_data.py`) with country ranking table, plotly choropleth map, top/bottom bar charts, country historical trend, year selector; World Bank API v2 (no key), cached 7 days (key indicators prefetched). Note: Hofstede individualism is not World Bank data.
 - Navigation now includes **Macro Indicators** and **Global Macro (World Bank)** for all roles (TA pages too).
 - New scripts: `macro_data.py`, `worldbank_data.py`; tests added to `tests/test_advanced_features.py`.
+
+## 2027-01-01 report redesign — professional strategy-report style
+
+- `scripts/report_pdf.py` rebuilt following the AF5353 strategy report layout: navy header band with PolyU logo, section rules, KPI tiles, navy table headers with light row shading, clean charts, footer disclaimer.
+- Pages: Portfolio Performance Report (profile, KPI tiles, cumulative performance), Performance Details (metrics table, calendar-year returns, drawdown), Allocation & Attribution (average weighting donut + table, Brinson tiles/by-class table/bar), then reporting history, trades, methodology.
+- Formal students: daily gain/loss bar chart + monthly return summary + full daily performance detail table (every trading day: value, daily P&L, daily return, cumulative return, benchmark cumulative return, active return).
+- TEST001 / test_student: monthly report only — monthly performance table (month, end value, monthly P&L, monthly return, cumulative return, benchmark return, active return); no daily table pages.
+- Trades page only added when trades exist; otherwise noted in Methodology. Methodology covers benchmark, execution costs, FIFO P&L, financing costs, metric formulas and disclosures.
+- PDFs validated with PyMuPDF/pypdf; sizes reduced (S001 ~0.5MB/18 pages, TEST001 ~0.3MB/8 pages).
