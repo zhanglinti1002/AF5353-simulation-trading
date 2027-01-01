@@ -217,9 +217,12 @@ def _consume_lots_fifo(conn, account_id, ticker, side, quantity, exit_price):
 # ---------------------------------------------------------------------------
 def execute_order(conn, account_id, ticker, side, quantity, date,
                   fee=0.0, forced=0, note=None, trading_log=None,
-                  require_log=False):
+                  require_log=False, execution_price=None, reference_price=None,
+                  spread_cost=None, impact_cost=None, slippage_bps=None):
     """Execute one order at the closing price on `date` adjusted by spread + temporary impact.
 
+    When execution_price/reference_price/costs are supplied (e.g. an approved pending
+    group order), execute at that frozen price instead of recomputing from `date`.
     Returns dict: {success: bool, trade_id / reject_reason, ...}
     """
     ticker = str(ticker).strip().upper()
@@ -246,23 +249,34 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
         return _reject(conn, account_id, date, ticker, side, quantity, "asset not in whitelist")
     asset = dict(asset)
 
-    price = get_exact_close(conn, ticker, date)
-    if price is None:
-        if forced:
-            price = get_latest_close(conn, ticker, date)
-        if price is None:
-            return _reject(conn, account_id, date, ticker, side, quantity, "no closing price")
     fee = float(fee or 0.0)
-    ref_price = price
-    details = execution_details(asset, price, side, quantity)
-    price = details["price"]
-    extra = {
-        "reference_price": details["reference_price"],
-        "spread_cost": details["spread_cost"],
-        "impact_cost": details["impact_cost"],
-        "slippage_bps": details["slippage_bps"],
-        "trading_log": log_text,
-    }
+    if execution_price is not None:
+        price = float(execution_price)
+        ref_price = float(reference_price) if reference_price is not None else price
+        extra = {
+            "reference_price": ref_price,
+            "spread_cost": spread_cost,
+            "impact_cost": impact_cost,
+            "slippage_bps": slippage_bps,
+            "trading_log": log_text,
+        }
+    else:
+        price = get_exact_close(conn, ticker, date)
+        if price is None:
+            if forced:
+                price = get_latest_close(conn, ticker, date)
+            if price is None:
+                return _reject(conn, account_id, date, ticker, side, quantity, "no closing price")
+        ref_price = price
+        details = execution_details(asset, price, side, quantity)
+        price = details["price"]
+        extra = {
+            "reference_price": details["reference_price"],
+            "spread_cost": details["spread_cost"],
+            "impact_cost": details["impact_cost"],
+            "slippage_bps": details["slippage_bps"],
+            "trading_log": log_text,
+        }
 
     # ---------------- BUY ----------------
     if side == "BUY":

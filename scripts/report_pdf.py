@@ -877,3 +877,200 @@ def save_report(conn, account_id, path):
     with open(path, "wb") as f:
         f.write(data)
     return path
+
+
+# ---------------------------------------------------------------------------
+# Teacher report: all students & groups
+# ---------------------------------------------------------------------------
+def generate_class_group_report_pdf(conn, include_test=False):
+    """Combined teacher PDF report covering all students, classes and groups."""
+    summary = analytics.class_group_summary(conn, include_test=include_test)
+    metrics = summary.get("metrics") or []
+    classes = summary.get("classes") or []
+    groups = summary.get("groups") or []
+    p2 = summary.get("phase2", False)
+    metrics_sorted = sorted(metrics, key=lambda x: (-float(x.get("composite_score") or 0),
+                                                    -float(x.get("total_return") or 0)))
+    prepared = date.today().strftime("%d %B %Y")
+    subtitle = (f"AF5353 Simulation Trading  |  {len(metrics)} students  |  {len(classes)} classes  |  "
+                f"{len(groups)} groups  |  Group phase: {'started' if p2 else 'not started'}  |  Prepared {prepared}")
+
+    def avg(key):
+        if not metrics:
+            return 0.0
+        return float(np.mean([float(m.get(key) or 0.0) for m in metrics]))
+
+    class_rows = []
+    for c in classes:
+        class_rows.append([
+            str(c.get("name")), str(c.get("students", 0)), f"{float(c.get('avg_composite') or 0):.2f}",
+            _fmt_pct(c.get("avg_return")), f"{float(c.get('avg_sharpe') or 0):.3f}",
+            _fmt_pct(c.get("avg_max_drawdown"), signed=False), str(c.get("best_student_id") or "-"),
+        ])
+    group_rows = []
+    for g in groups:
+        group_rows.append([
+            str(g.get("name")), str(g.get("students", 0)), f"{float(g.get('avg_composite') or 0):.2f}",
+            _fmt_pct(g.get("avg_return")), f"{float(g.get('avg_sharpe') or 0):.3f}",
+            _fmt_pct(g.get("avg_max_drawdown"), signed=False), str(g.get("best_student_id") or "-"),
+        ])
+    student_rows = []
+    for m in metrics_sorted:
+        student_rows.append([
+            str(m.get("account_id")), _safe_truncate(m.get("display_name") or "", 20),
+            str(m.get("class_id") or "-"), str(m.get("group_id") or "-"),
+            _fmt_pct(m.get("total_return")), _fmt_pct(m.get("benchmark_return")),
+            _fmt_pct(m.get("excess_return")), f"{float(m.get('sharpe') or 0):.3f}",
+            _fmt_pct(m.get("max_drawdown"), signed=False), _fmt_pct(m.get("alpha")),
+            f"{float(m.get('trading_log_quality') or 0):.2f}",
+            f"{float(m.get('composite_score') or 0):.1f}",
+        ])
+
+    g_per_page, s_per_page = 28, 32
+    group_pages = max(1, math.ceil(len(group_rows) / g_per_page)) if groups else 1
+    student_pages = max(1, math.ceil(len(student_rows) / s_per_page)) if metrics else 1
+    total_pages = 1 + group_pages + student_pages + 1
+    bio = io.BytesIO()
+    with PdfPages(bio, metadata={"Title": "AF5353 Simulation Trading — Class & Group Performance Report",
+                                 "Author": "AF5353 Simulation Trading"}) as pdf:
+        page_no = 0
+
+        def new_page(title, sub=subtitle):
+            nonlocal page_no
+            page_no += 1
+            fig = plt.figure(figsize=(PAGE_W, PAGE_H))
+            fig.patch.set_facecolor("white")
+            _header(fig, title, sub, page_no, total_pages)
+            _footer(fig)
+            return fig
+
+        def save_fig(fig):
+            pdf.savefig(fig)
+            plt.close(fig)
+
+        # ---------------- Page 1: Executive summary + class summary ----------------
+        fig = new_page("CLASS & GROUP PERFORMANCE REPORT")
+        y = 1.18
+        y = _section(fig, 0.45, y, 7.6, "Executive Summary")
+        tiles1 = [
+            {"label": "Students", "value": f"{len(metrics)}", "sub": f"{len(classes)} classes / {len(groups)} groups"},
+            {"label": "Avg total return", "value": _fmt_pct(avg("total_return")),
+             "sub": f"Benchmark avg: {_fmt_pct(avg('benchmark_return'))}"},
+            {"label": "Avg excess return", "value": _fmt_pct(avg("excess_return")),
+             "sub": "Portfolio minus benchmark", "color": GREEN if avg("excess_return") >= 0 else RED},
+            {"label": "Avg composite score", "value": f"{avg('composite_score'):.1f}",
+             "sub": "Min-max normalised across students"},
+        ]
+        _tiles(fig, 0.45, y, 7.6, tiles1, h=0.82)
+        y += 0.94
+        tiles2 = [
+            {"label": "Avg Sharpe", "value": f"{avg('sharpe'):.3f}", "sub": "Excess-return Sharpe"},
+            {"label": "Avg max drawdown", "value": _fmt_pct(avg("max_drawdown"), signed=False), "sub": "Peak-to-trough"},
+            {"label": "Avg alpha (annualized)", "value": _fmt_pct(avg("alpha")), "sub": "CAPM vs benchmark alpha"},
+            {"label": "Avg trading-log quality", "value": f"{avg('trading_log_quality'):.2f}",
+             "sub": "0 = empty / 1 = complete"},
+        ]
+        _tiles(fig, 0.45, y, 7.6, tiles2, h=0.82)
+        y += 0.98
+        y = _section(fig, 0.45, y, 7.6, "Class Performance Summary")
+        if class_rows:
+            _table(fig, 0.45, y, 7.6, class_rows,
+                   col_labels=["Class", "Students", "Avg Composite", "Avg Return", "Avg Sharpe",
+                               "Avg Max DD", "Best Student ID"],
+                   col_widths=[0.14, 0.09, 0.14, 0.13, 0.12, 0.14, 0.24],
+                   row_h=0.235, fontsize=8.0, head_fontsize=7.6,
+                   aligns=["left", "right", "right", "right", "right", "right", "left"],
+                   color_fn=_signed_color)
+        else:
+            _text(fig, 0.45, y, "No student performance records yet.", size=9, color="#555555")
+        y += 0.30 + max(1, len(class_rows)) * 0.235
+        if not p2:
+            _text(fig, 0.45, min(10.1, y + 0.05),
+                  "Note: Group phase is not active yet — groups currently equal each student's class. "
+                  "The teacher can start Group Trading / group phase in Admin.", size=6.6, color="#666666")
+        save_fig(fig)
+
+        # ---------------- Group summary pages ----------------
+        for pi in range(group_pages):
+            chunk = group_rows[pi * g_per_page:(pi + 1) * g_per_page]
+            title = "GROUP PERFORMANCE SUMMARY" + (" (CONTINUED)" if pi else "")
+            fig = new_page(title)
+            y = 1.18
+            y = _section(fig, 0.45, y, 7.6, title)
+            if pi == 0:
+                note_txt = _wrap_text(
+                    "One row per group; averages are simple means of member metrics. Composite score is "
+                    "min-max normalised across all students and weighted: total return 40%, Sharpe 25%, "
+                    "max drawdown 15%, alpha 10%, trading-log quality 10%.", 138)
+                _text(fig, 0.45, y, note_txt, size=6.4, color="#555555")
+                y += max(1, len(note_txt.split("\n"))) * 0.13 + 0.12
+            if chunk:
+                _table(fig, 0.45, y, 7.6, chunk,
+                       col_labels=["Group", "Students", "Avg Composite", "Avg Return", "Avg Sharpe",
+                                   "Avg Max DD", "Best Student ID"],
+                       col_widths=[0.17, 0.09, 0.14, 0.13, 0.12, 0.13, 0.22],
+                       row_h=0.235, fontsize=8.0, head_fontsize=7.6,
+                       aligns=["left", "right", "right", "right", "right", "right", "left"],
+                       color_fn=_signed_color)
+            else:
+                _text(fig, 0.45, y, "No group performance records yet.", size=9, color="#555555")
+            save_fig(fig)
+
+        # ---------------- Student ranking pages ----------------
+        for pi in range(student_pages):
+            chunk = student_rows[pi * s_per_page:(pi + 1) * s_per_page]
+            title = "ALL STUDENTS — PERFORMANCE RANKING" + (" (CONTINUED)" if pi else "")
+            fig = new_page(title)
+            y = 1.18
+            y = _section(fig, 0.45, y, 7.6, title)
+            if pi == 0:
+                _text(fig, 0.45, y, "Sorted by Composite Score (descending). Returns, benchmark, excess, Sharpe, "
+                      "max drawdown and alpha are computed over each student's full available history.",
+                      size=6.6, color="#555555")
+                y += 0.30
+            if chunk:
+                _table(fig, 0.45, y, 7.6, chunk,
+                       col_labels=["Student ID", "Name", "Class", "Group", "Return", "Benchmark", "Excess",
+                                   "Sharpe", "Max DD", "Alpha", "Log", "Composite"],
+                       col_widths=[0.085, 0.165, 0.075, 0.085, 0.075, 0.08, 0.075, 0.06, 0.07, 0.07, 0.055, 0.075],
+                       row_h=0.218, fontsize=6.5, head_fontsize=6.1,
+                       aligns=["left", "left", "left", "left", "right", "right", "right",
+                               "right", "right", "right", "right", "right"],
+                       color_fn=_signed_color)
+            else:
+                _text(fig, 0.45, y, "No student performance records yet.", size=9, color="#555555")
+            save_fig(fig)
+
+        # ---------------- Methodology ----------------
+        fig = new_page("METHODOLOGY & DISCLOSURES")
+        y = 1.20
+        y = _section(fig, 0.45, y, 7.6, "Report Notes & Definitions")
+        blocks = [
+            ("Reporting population",
+             "Includes all active student accounts (testing accounts excluded). Each student's metrics use their "
+             "full daily snapshot history from the simulation platform."),
+            ("Benchmark",
+             "Equal-weight 7 asset classes (US Equity, International Equity, Fixed Income, Commodities, Gold, "
+             "Real Estate and Cash/T-bill), 1/7 each, rebalanced daily; Cash accrues the daily FRED DGS3MO T-bill rate."),
+            ("Performance metrics",
+             "Returns and volatility are based on end-of-day portfolio snapshots. Sharpe uses excess returns over "
+             "daily T-bill rates; alpha and beta come from a CAPM-style regression on daily excess returns; "
+             "max drawdown is the largest peak-to-trough decline."),
+            ("Composite score",
+             "Min-max normalised across all students and weighted: total return 40%, Sharpe 25%, max drawdown 15% "
+             "(lower drawdown is better), alpha 10%, trading-log quality 10%."),
+            ("Groups & classes",
+             "Before the group phase, each student's group equals their class. When the teacher starts group "
+             "trading (phase start date = date the button is pressed), each student uses their assigned Group ID."),
+            ("Data sources & disclaimer",
+             "Portfolio/trade data: AF5353 Simulation Trading platform; market prices: Yahoo Finance via yfinance; "
+             "risk-free rate: FRED. For academic and teaching use only; past performance is not indicative of future results."),
+        ]
+        for head, body in blocks:
+            _text(fig, 0.45, y, head, size=8.0, color=NAVY, weight="bold")
+            y += 0.21
+            wrapped = _wrap_text(body, 118)
+            _text(fig, 0.45, y, wrapped, size=6.9, color="#333333")
+            y += max(1, len(wrapped.split("\n"))) * 0.132 + 0.14
+        save_fig(fig)
+    return bio.getvalue()
