@@ -137,8 +137,28 @@ def test_news_summarizer():
     assert market_extras._strip_html("<p>Hello &amp; <b>world</b></p>") == "Hello & world"
 
 
+def test_macro_worldbank_and_asset_metadata():
+    import macro_data
+    import worldbank_data
+    # monthly YoY transform: 100 -> 110 after 12 months = +10%
+    dates = pd.date_range("2025-01-01", periods=13, freq="MS")
+    vals = [100.0] * 12 + [110.0]
+    df = pd.DataFrame({"date": dates.strftime("%Y-%m-%d"), "value": vals})
+    out = macro_data._transform(df, "yoy", "Monthly")
+    assert len(out) == 1 and abs(float(out.iloc[0]) - 10.0) < 1e-9, out
+    assert macro_data.format_macro_value({"unit": "%", "latest": 3.456}) == "3.46%"
+    assert worldbank_data.format_wb_value(1_234_567_890, "usd_big") == "$1.2B"
+    assets = pd.read_csv(config.ASSETS_CSV)
+    etfs = assets[assets["asset_type"] != "stock"]
+    assert "benchmark_index" in etfs.columns and "market_focus" in etfs.columns
+    assert etfs["benchmark_index"].fillna("").str.len().min() > 0
+    assert etfs["market_focus"].fillna("").str.len().min() > 0
+    assert config.STOCK_PEERS["AAPL"][0] == "AAPL" and len(config.STOCK_PEERS["KO"]) >= 3
+
+
 if __name__ == "__main__":
     test_financing_costs(); print("PASS test_financing_costs")
     test_realized_unrealized_export_and_ta_void(); print("PASS test_realized_unrealized_export_and_ta_void")
     test_news_summarizer(); print("PASS test_news_summarizer")
+    test_macro_worldbank_and_asset_metadata(); print("PASS test_macro_worldbank_and_asset_metadata")
     print("ALL ADVANCED FEATURE TESTS PASSED")

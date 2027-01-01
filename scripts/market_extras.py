@@ -206,7 +206,7 @@ def _parse_rss(xml_text, default_source="", limit=30):
             "title": title, "link": link, "source": source or default_source,
             "published": dt.strftime("%Y-%m-%d %H:%M UTC") if dt else (pub or ""),
             "ts": dt.isoformat() if dt else "",
-            "description": desc[:600],
+            "description": desc[:1500],
         })
     return out[:limit]
 
@@ -284,9 +284,9 @@ def _fetch_article_text(url, timeout=4):
             s = _strip_html(p)
             if len(s) >= 40:
                 clean.append(s)
-            if sum(len(x) for x in clean) > 1800:
+            if sum(len(x) for x in clean) > 3600:
                 break
-        return " ".join(clean)[:2400]
+        return " ".join(clean)[:4500]
     except Exception:
         return ""
 
@@ -295,17 +295,17 @@ def _kw_in(kw, text_low):
     return bool(re.search(r"(?<![a-z])" + re.escape(kw.lower()) + r"(?![a-z])", text_low))
 
 
-def _summarize_text(title, raw_text, max_sentences=2):
+def _summarize_text(title, raw_text, max_sentences=4):
     text = _strip_html(raw_text)
     if len(text) < 60:
         return "", []
     parts = re.split(r"(?<=[.!?])\s+", text)
-    sents = [s.strip() for s in parts if 40 <= len(s.strip()) <= 320]
+    sents = [s.strip() for s in parts if 35 <= len(s.strip()) <= 360]
     if not sents:
-        return text[:220], []
+        return text[:320], []
     low_title = str(title or "").lower()
     scored = []
-    for i, s in enumerate(sents[:16]):
+    for i, s in enumerate(sents[:24]):
         low = s.lower()
         score = 0.0
         for kw in HIGH_IMPACT:
@@ -317,22 +317,30 @@ def _summarize_text(title, raw_text, max_sentences=2):
         if re.search(r"\d+(\.\d+)?%|\$\d", s):
             score += 0.5
         if i < 2:
-            score += 0.6
+            score += 0.7
         if any(_kw_in(k, low_title) for k in HIGH_IMPACT):
             score += 0.4
-        score -= max(0, len(s) - 220) / 500.0
+        score -= max(0, len(s) - 240) / 500.0
         scored.append((score, i, s))
     top = sorted(scored, key=lambda x: (-x[0], x[1]))[:max_sentences]
     top = sorted(top, key=lambda x: x[1])
-    summary = " ".join(x[2] for x in top)
-    if len(summary) > 420:
-        summary = summary[:417].rsplit(" ", 1)[0] + "..."
+    # build summary up to ~780 chars (about 110-140 words)
+    chosen = []
+    total = 0
+    for _, _, s in top:
+        if chosen and total + len(s) > 780:
+            continue
+        chosen.append(s)
+        total += len(s)
+    summary = " ".join(chosen)
+    if len(summary) > 820:
+        summary = summary[:817].rsplit(" ", 1)[0] + "..."
     combined = (str(title or "") + " " + summary).lower()
     highlights = []
     for kw in ALL_KEYWORDS:
         if _kw_in(kw, combined) and kw not in highlights:
             highlights.append(kw)
-    return summary, highlights[:6]
+    return summary, highlights[:8]
 
 
 def _importance(title, summary, highlights):
@@ -358,15 +366,21 @@ def _enrich_item(item, fetch_text=True):
     title = item.get("title") or ""
     desc = item.get("description") or item.get("summary") or ""
     text = desc
-    if len(_strip_html(text)) < 100 and fetch_text and item.get("link"):
+    if len(_strip_html(text)) < 260 and fetch_text and item.get("link"):
         art = _fetch_article_text(item.get("link"))
-        if art:
+        if art and len(art) > len(_strip_html(text)):
             text = art
     summary, highlights = _summarize_text(title, text)
+    if len(summary.split()) < 55 and fetch_text and item.get("link"):
+        art = _fetch_article_text(item.get("link"), timeout=6)
+        if art and len(art) > len(_strip_html(text)) + 40:
+            s2, h2 = _summarize_text(title, art)
+            if len(s2.split()) >= len(summary.split()):
+                summary, highlights = s2, h2
     if not summary:
-        summary = _strip_html(desc)[:220]
+        summary = _strip_html(desc)[:320]
         combined = (title + " " + summary).lower()
-        highlights = [kw for kw in ALL_KEYWORDS if _kw_in(kw, combined)][:6]
+        highlights = [kw for kw in ALL_KEYWORDS if _kw_in(kw, combined)][:8]
     imp = _importance(title, summary, highlights)
     return summary, highlights, imp
 
@@ -377,7 +391,7 @@ def _enrich_news_items(conn, items, max_items=12, force=False):
     need = []
     for it in test_items:
         link = it.get("link") or it.get("title") or ""
-        key = "newssum:" + hashlib.sha1(link.encode("utf-8", "ignore")).hexdigest()
+        key = "newssumv2:" + hashlib.sha1(link.encode("utf-8", "ignore")).hexdigest()
         it["_cache_key"] = key
         cached = None if force else cache_get(conn, key, 60 * 24)
         if cached:
@@ -423,7 +437,10 @@ def get_market_news(conn, limit=12, force=False):
             continue
     items = _clean_news(items, limit=max(limit, 25))
     if items:
-        items = _enrich_news_items(conn, items, max_items=limit, force=force)
+        enriched = _enrich_news_items(conn, items, max_items=min(len(items), 20), force=force)
+        rich = [it for it in enriched if len(str(it.get("summary") or "").split()) >= 30]
+        short = [it for it in enriched if len(str(it.get("summary") or "").split()) < 30]
+        items = (rich + short)[:limit]
         cache_set(conn, key, items)
     else:
         cached = cache_get(conn, key, 60 * 24 * 7)  # stale cache fallback
@@ -482,7 +499,10 @@ def get_asset_news(conn, ticker, limit=12, force=False):
         pass
     items = _clean_news(items, limit=max(limit, 20))
     if items:
-        items = _enrich_news_items(conn, items, max_items=limit, force=force)
+        enriched = _enrich_news_items(conn, items, max_items=min(len(items), 12), force=force)
+        rich = [it for it in enriched if len(str(it.get("summary") or "").split()) >= 20]
+        short = [it for it in enriched if len(str(it.get("summary") or "").split()) < 20]
+        items = (rich + short)[:limit]
         cache_set(conn, key, items)
     else:
         cached = cache_get(conn, key, 60 * 24 * 7)
@@ -572,6 +592,9 @@ def _parse_yf_info(info, ticker):
         "targetMedianPrice", "recommendationMean", "recommendationKey",
         "numberOfAnalystOpinions", "totalRevenue", "revenueGrowth", "earningsGrowth",
         "freeCashflow", "operatingCashflow", "totalCash", "totalDebt",
+        # company background fields
+        "longBusinessSummary", "fullTimeEmployees", "city", "state", "website", "address1",
+        "phone", "exchange", "legalType", "fundInceptionDate",
         # ETF fields
         "totalAssets", "netExpenseRatio", "annualReportExpenseRatio", "expenseRatio",
         "yield", "fundFamily", "category", "navPrice", "ytdReturn", "inceptionDate",
@@ -674,3 +697,62 @@ def _merge_override(conn, ticker, data):
             merged[k] = v
     merged["has_manual_override"] = True
     return merged
+
+
+def get_company_profile(conn, ticker, asset_row=None, force=False):
+    """Return company background / ETF profile fields from cached fundamentals."""
+    ticker = ticker.upper()
+    f = get_fundamentals(conn, ticker, asset_row=asset_row, force=force)
+    return f or {}
+
+
+# yfinance field -> display label; pct_fields are fractions (0.25 = 25%)
+PEER_METRICS = [
+    ("trailingPE", "P/E (TTM)", "num"),
+    ("forwardPE", "Forward P/E", "num"),
+    ("priceToBook", "P/B", "num"),
+    ("priceToSalesTrailing12Months", "P/S", "num"),
+    ("enterpriseToEbitda", "EV/EBITDA", "num"),
+    ("returnOnEquity", "ROE", "pct"),
+    ("returnOnAssets", "ROA", "pct"),
+    ("grossMargins", "Gross Margin", "pct"),
+    ("operatingMargins", "Operating Margin", "pct"),
+    ("profitMargins", "Net Margin", "pct"),
+    ("debtToEquity", "Debt/Equity", "num"),
+    ("revenueGrowth", "Revenue Growth", "pct"),
+    ("earningsGrowth", "Earnings Growth", "pct"),
+    ("dividendYield", "Dividend Yield", "pct_direct"),
+    ("marketCap", "Market Cap", "usd_big"),
+    ("beta", "Beta", "num"),
+    ("recommendationMean", "Analyst Rating (1=Buy, 5=Sell)", "num"),
+]
+
+
+def get_peer_ratios(conn, ticker, force=False):
+    """Fetch financial ratios for peer companies in the same industry group."""
+    ticker = ticker.upper()
+    peers = list(config.STOCK_PEERS.get(ticker, [ticker]))
+    if ticker not in peers:
+        peers.insert(0, ticker)
+    rows = []
+    for tk in peers:
+        try:
+            f = get_fundamentals(conn, tk, force=force)
+        except Exception:
+            f = {}
+        row = {"Ticker": tk, "Company": f.get("longName") or f.get("shortName") or tk}
+        for key, label, kind in PEER_METRICS:
+            row[label] = f.get(key)
+        row["_sector"] = f.get("sector")
+        row["_industry"] = f.get("industry")
+        rows.append(row)
+    return rows
+
+
+def peer_label(rows, ticker):
+    r = next((x for x in rows if x["Ticker"] == ticker.upper()), None)
+    if r and (r.get("_industry") or r.get("_sector")):
+        return r.get("_industry") or r.get("_sector")
+    return ""
+
+

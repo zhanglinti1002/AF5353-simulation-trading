@@ -112,3 +112,14 @@ python scripts/fetch_prices_direct.py   # fast direct Yahoo chart API fallback
 - **News**: RSS / yfinance news enriched with extractive English summary, keyword highlights and High/Medium/Low importance badge (cached).
 - **Branding**: PolyU logo + trading background image in `assets/` used on login/sidebar and in PDF report.
 - New scripts: `analytics.py`, `export_data.py`, `replay_engine.py`, `backfill_history.py`, `ta_workflow.py`, `fetch_prices_direct.py`, `fetch_missing_prices.py`, `migrate_existing_db.py`, `market_extras.py`, `report_pdf.py`, `drive_upload.py`.
+
+## 2027-01-01 second update — news cards, macro pages, peer ratios, asset introductions
+
+- **News cards**: each news item displayed as a card box with title, `High/Medium/Low importance` badge, source/time, longer summary (~80-140 words where article text is available), highlighted key terms, and key-term chips. Low-content items are ranked after richer summaries. Summary cache version `newssumv2:`.
+- **Company Background** (stocks): business description (`longBusinessSummary`), sector/industry, country/headquarters, exchange, employees, website, plus manual override fields (`description`, `founded`, etc.).
+- **ETF Introduction** (ETFs): Style, Market focus and Benchmark index (new `assets.csv` columns `benchmark_index`, `market_focus`; migrated to Neon/local) + fund family, category, expense ratio, AUM, inception, legal type, website and description. Admin override JSON can override these.
+- **Industry Peer Financial Ratios**: for AAPL / KO / TSLA / WMT, compares configured peers (`config.STOCK_PEERS`) on P/E, Forward P/E, P/B, P/S, EV/EBITDA, ROE, ROA, Gross/Operating/Net Margin, Debt/Equity, Revenue/Earnings Growth, Dividend Yield, Market Cap, Beta, Analyst Rating — table + interactive bar charts (highlight selected stock); yfinance cached 24h (prefetched).
+- **Macro Indicators (FRED)** page: 21 indicators across Interest Rates, Inflation, Labor Market, Growth, Sentiment & Markets (`scripts/macro_data.py`); metric cards, full table, chart explorer with 1Y/3Y/5Y/10Y periods; data via FRED fredgraph CSV (no API key), cached 24h in `asset_cache` (prefetched).
+- **Global Macro (World Bank)** page: 18 World Development Indicators (`scripts/worldbank_data.py`) with country ranking table, plotly choropleth map, top/bottom bar charts, country historical trend, year selector; World Bank API v2 (no key), cached 7 days (key indicators prefetched). Note: Hofstede individualism is not World Bank data.
+- Navigation now includes **Macro Indicators** and **Global Macro (World Bank)** for all roles (TA pages too).
+- New scripts: `macro_data.py`, `worldbank_data.py`; tests added to `tests/test_advanced_features.py`.

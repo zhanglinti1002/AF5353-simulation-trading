@@ -24,6 +24,8 @@ import market_extras
 import report_pdf
 import export_data
 import ta_workflow
+import macro_data
+import worldbank_data
 
 st.set_page_config(page_title="AF5353 Simulation Trading", layout="wide")
 
@@ -127,7 +129,7 @@ def get_assets(conn):
     return pd.read_sql_query(
         """SELECT ticker, name, asset_type, category, country_or_sector, allow_long,
                   allow_short, asset_class, sector, style, spread_bps, liquidity_tier,
-                  adv_usd, benchmark_included, benchmark_class
+                  adv_usd, benchmark_included, benchmark_class, benchmark_index, market_focus
            FROM assets WHERE active=1 ORDER BY ticker""",
         conn,
     )
@@ -515,6 +517,7 @@ def _highlight_text(text, highlights):
 
 
 def render_news(items, empty_msg="No news available right now."):
+    import html as _html
     if not items:
         st.info(empty_msg)
         return
@@ -525,23 +528,409 @@ def render_news(items, empty_msg="No news available right now."):
         pub = str(it.get("published") or "").strip()
         imp = str(it.get("importance") or "Low").strip()
         color = {"High": "#c00000", "Medium": "#c55a11"}.get(imp, "#7f7f7f")
-        if link:
-            st.markdown(f"**[{title}]({link})**")
-        else:
-            st.markdown(f"**{title}**")
-        st.markdown(
-            f'<span class="news-badge" style="background:{color};">{imp} importance</span>'
-            f' &nbsp; <span style="color:#666;font-size:12px;">{src} · {pub}</span>',
-            unsafe_allow_html=True)
         summary = str(it.get("summary") or "").strip()
         highlights = it.get("highlights") or []
-        if summary:
-            st.markdown(_highlight_text(summary, highlights), unsafe_allow_html=True)
-        elif highlights:
-            st.markdown("**Key terms:** " + ", ".join(f"`{k}`" for k in highlights))
+        t_html = _html.escape(title)
+        if link:
+            title_html = (f'<a href="{_html.escape(link, quote=True)}" target="_blank" rel="noopener noreferrer" '
+                          f'style="color:#1f3864; text-decoration:none; font-size:17px; font-weight:700;">{t_html}</a>')
+        else:
+            title_html = f'<span style="color:#1f3864; font-size:17px; font-weight:700;">{t_html}</span>'
+        summary_html = _highlight_text(summary, highlights) if summary else ""
+        chips = ""
         if highlights:
-            st.caption("Key terms: " + ", ".join(highlights))
-        st.markdown("---")
+            chips = " ".join(
+                f'<span style="display:inline-block; background:#eef3f9; color:#1f3864; '
+                f'border-radius:10px; padding:2px 8px; margin:3px 4px 0 0; font-size:11px;">{_html.escape(k)}</span>'
+                for k in highlights)
+            chips = f'<div style="margin-top:8px;">{chips}</div>'
+        card = f"""
+        <div style="border:1px solid #d6e0ea; border-left:6px solid {color}; border-radius:12px;
+                    padding:14px 16px; margin-bottom:14px; background:rgba(255,255,255,0.95);
+                    box-shadow:0 2px 6px rgba(31,56,100,0.08);">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
+            <div>{title_html}</div>
+            <span class="news-badge" style="background:{color}; white-space:nowrap;">{imp} importance</span>
+          </div>
+          <div style="color:#666; font-size:12px; margin-top:4px;">{_html.escape(src)} · {_html.escape(pub)}</div>
+          <div style="margin-top:10px; line-height:1.6; color:#222; font-size:14px;">{summary_html}</div>
+          {chips}
+        </div>
+        """
+        st.markdown(card, unsafe_allow_html=True)
+
+
+def _fmt_ratio(label, kind, v):
+    try:
+        if v is None or (isinstance(v, float) and (np.isnan(v) or np.isinf(v))):
+            return "n/a"
+        v = float(v)
+    except Exception:
+        return "n/a"
+    if kind == "pct":
+        return f"{v * 100:,.2f}%"
+    if kind == "pct_direct":
+        return f"{v:,.2f}%"
+    if kind == "usd_big":
+        if abs(v) >= 1e12:
+            return f"${v / 1e12:,.2f}T"
+        if abs(v) >= 1e9:
+            return f"${v / 1e9:,.2f}B"
+        if abs(v) >= 1e6:
+            return f"${v / 1e6:,.2f}M"
+        return f"${v:,.0f}"
+    return f"{v:,.2f}"
+
+
+def show_company_background(conn, ticker, asset):
+    st.markdown("### Company Background")
+    try:
+        prof = market_extras.get_company_profile(conn, ticker, asset_row=asset.to_dict())
+    except Exception as e:
+        prof = {"error": str(e)}
+    if prof.get("error"):
+        st.warning(f"Company profile unavailable: {prof.get('error')}")
+    ov = market_extras.get_asset_override(conn, ticker)
+    desc = ov.get("description") or prof.get("longBusinessSummary") or prof.get("description") or ""
+    if desc:
+        st.markdown(
+            f'<div style="border:1px solid #d6e0ea; border-radius:10px; padding:14px 16px; '
+            f'background:rgba(255,255,255,0.93); line-height:1.6;">{desc}</div>',
+            unsafe_allow_html=True)
+    else:
+        st.info("No company description available yet. The instructor can add one via Admin → Settings → asset override JSON "
+                "(e.g. {\"description\": \"...\"}).")
+    facts = []
+    def add(label, val):
+        if val not in (None, ""):
+            facts.append({"Field": label, "Value": str(val)})
+    add("Company", prof.get("longName") or asset.get("name"))
+    add("Sector", ov.get("sector") or prof.get("sector") or asset.get("sector"))
+    add("Industry", ov.get("industry") or prof.get("industry") or asset.get("sector"))
+    add("Country", prof.get("country"))
+    city_state = ", ".join([str(x) for x in [prof.get("city"), prof.get("state")] if x])
+    add("Headquarters", ov.get("headquarters") or city_state)
+    add("Exchange", ov.get("exchange") or prof.get("exchange"))
+    emp = prof.get("fullTimeEmployees")
+    if emp:
+        add("Employees", f"{int(float(emp)):,}")
+    add("Website", ov.get("website") or prof.get("website"))
+    add("Founded", ov.get("founded"))
+    if facts:
+        st.dataframe(pd.DataFrame(facts), hide_index=True, use_container_width=True)
+    if prof.get("source"):
+        st.caption(f"Profile source: {prof.get('source')} | fetched {prof.get('fetched_at', 'n/a')} | snapshot data may be delayed.")
+
+
+def show_etf_intro(conn, ticker, asset):
+    st.markdown("### ETF Introduction")
+    try:
+        f = market_extras.get_company_profile(conn, ticker, asset_row=asset.to_dict())
+    except Exception as e:
+        f = {"error": str(e)}
+    ov = market_extras.get_asset_override(conn, ticker)
+    style = ov.get("style") or asset.get("style") or f.get("category") or "n/a"
+    focus = ov.get("market_focus") or asset.get("market_focus") or asset.get("country_or_sector") or "n/a"
+    bench = ov.get("benchmark_index") or asset.get("benchmark_index") or "n/a"
+    c1, c2, c3 = st.columns(3)
+    c1.markdown(f"**Style**  \n{style}")
+    c2.markdown(f"**Market focus**  \n{focus}")
+    c3.markdown(f"**Benchmark index**  \n{bench}")
+    facts = []
+    def add(label, val):
+        if val not in (None, ""):
+            facts.append({"Field": label, "Value": str(val)})
+    add("Fund name", f.get("longName") or asset.get("name"))
+    add("Asset class", ov.get("asset_class") or asset.get("asset_class"))
+    add("Sector / theme", ov.get("sector") or asset.get("sector"))
+    add("Fund family", ov.get("fundFamily") or f.get("fundFamily"))
+    add("Category", ov.get("category") or f.get("category"))
+    er = ov.get("expenseRatio") or f.get("netExpenseRatio") or f.get("expenseRatio")
+    if er not in (None, ""):
+        try:
+            er_v = float(er)
+            facts.append({"Field": "Expense ratio", "Value": f"{er_v:,.2f}% p.a." if er_v < 5 else f"{er_v*100:,.2f}% p.a."})
+        except Exception:
+            pass
+    aum = ov.get("totalAssets") or f.get("totalAssets")
+    if aum not in (None, ""):
+        try:
+            av = float(aum)
+            facts.append({"Field": "AUM / net assets", "Value": f"${av/1e9:,.2f}B" if av >= 1e9 else f"${av/1e6:,.1f}M"})
+        except Exception:
+            pass
+    add("Inception date", ov.get("inceptionDate") or f.get("inceptionDate") or f.get("fundInceptionDate"))
+    add("Legal type", f.get("legalType"))
+    add("Website", ov.get("website") or f.get("website"))
+    if facts:
+        st.dataframe(pd.DataFrame(facts), hide_index=True, use_container_width=True)
+    desc = ov.get("description") or f.get("longBusinessSummary") or ""
+    if desc:
+        st.markdown(
+            f'<div style="border:1px solid #d6e0ea; border-radius:10px; padding:12px 15px; '
+            f'background:rgba(255,255,255,0.93); line-height:1.6;">{desc}</div>',
+            unsafe_allow_html=True)
+    st.caption("ETF metadata is curated / cached; the instructor can override Style, Market focus, Benchmark index or Description "
+               "via Admin → Settings → asset override JSON.")
+
+
+def show_peer_comparison(conn, ticker, asset):
+    st.markdown("### Industry Peer Financial Ratios")
+    try:
+        with st.spinner("Loading industry peer ratios…"):
+            rows = market_extras.get_peer_ratios(conn, ticker)
+    except Exception as e:
+        st.info(f"Peer comparison unavailable: {e}")
+        return
+    label = market_extras.peer_label(rows, ticker)
+    st.caption(f"Peer group: {label or asset.get('sector') or 'same industry'} | Source: Yahoo Finance via yfinance (cached 24h, snapshot data).")
+    if len(rows) <= 1:
+        st.info("No peer companies configured for this stock yet.")
+        return
+    metrics = market_extras.PEER_METRICS
+    table_rows = []
+    for r in rows:
+        tr = {"Ticker": r["Ticker"], "Company": r["Company"]}
+        for key, lbl, kind in metrics:
+            tr[lbl] = _fmt_ratio(lbl, kind, r.get(lbl))
+        table_rows.append(tr)
+    tdf = pd.DataFrame(table_rows)
+    # highlight selected stock row
+    try:
+        st.dataframe(tdf.style.apply(
+            lambda row: ["background-color: #fff3cd; font-weight: 700" if row["Ticker"] == ticker.upper() else "" for _ in row],
+            axis=1), use_container_width=True, hide_index=True)
+    except Exception:
+        st.dataframe(tdf, use_container_width=True, hide_index=True)
+
+    try:
+        import plotly.graph_objects as go
+    except Exception:
+        return
+
+    def bar_chart(metric_label, kind, height=300, title_suffix=""):
+        vals, labels = [], []
+        for r in rows:
+            v = r.get(metric_label)
+            if v is None or (isinstance(v, float) and (np.isnan(v) or np.isinf(v))):
+                continue
+            vv = float(v)
+            vals.append(vv)
+            labels.append(f"{r['Ticker']}")
+        if not vals:
+            st.info(f"No data available for {metric_label}.")
+            return
+        colors = ["#ed7d31" if lab == ticker.upper() else "#2e75b6" for lab in labels]
+        fig = go.Figure(data=[go.Bar(
+            x=labels, y=vals, marker_color=colors,
+            text=[_fmt_ratio(metric_label, kind, v) for v in vals], textposition="outside",
+            hovertemplate="%{x}<br>" + metric_label + ": %{text}<extra></extra>")])
+        fig.update_layout(title=f"{metric_label}{title_suffix}", height=height,
+                          margin=dict(t=50, b=35, l=40, r=20), showlegend=False)
+        st.plotly_chart(fig, use_container_width=True)
+
+    st.write("**Chart explorer**")
+    metric_options = {lbl: kind for key, lbl, kind in metrics}
+    sel_metric = st.selectbox("Select a financial ratio to compare", list(metric_options.keys()), key=f"peer_metric_{ticker}")
+    bar_chart(sel_metric, metric_options[sel_metric], height=340, title_suffix=" — peer comparison")
+
+    st.write("**Key ratio charts**")
+    chart_metrics = ["P/E (TTM)", "P/B", "ROE", "Net Margin"]
+    available_chart = [m for m in chart_metrics if any(r.get(m) is not None for r in rows)]
+    for i in range(0, len(available_chart), 2):
+        cols = st.columns(2)
+        for j, m in enumerate(available_chart[i:i + 2]):
+            with cols[j]:
+                bar_chart(m, metric_options[m], height=270)
+
+
+def render_macro_page(conn):
+    st.subheader("Macroeconomic Indicators (FRED)")
+    st.caption("Key US macroeconomic indicators from FRED (Federal Reserve Bank of St. Louis). "
+               "Data is cached for 24 hours; latest observations may lag releases.")
+    with st.spinner("Loading FRED macro indicators…"):
+        data = macro_data.get_all_macro(conn)
+    def card_metric(sid, col):
+        p = data.get(sid) or {}
+        latest = p.get("latest")
+        chg = p.get("change")
+        unit = p.get("unit")
+        if latest is None:
+            col.metric(p.get("label", sid), "n/a")
+            return
+        delta = None
+        if chg is not None:
+            try:
+                if unit == "%":
+                    delta = f"{chg:+.2f} pp"
+                elif unit == "pp":
+                    delta = f"{chg:+.2f} pp"
+                elif unit == "k jobs":
+                    delta = f"{chg:+,.1f}k"
+                elif unit == "$/bbl":
+                    delta = f"{chg:+,.2f}"
+                else:
+                    delta = f"{chg:+,.2f}"
+            except Exception:
+                delta = None
+        col.metric(p.get("label", sid), macro_data.format_macro_value(p, latest), delta=delta,
+                   help=(p.get("desc") or "") + (f" (as of {p.get('latest_date')})" if p.get("latest_date") else ""))
+    st.write("**Key indicators**")
+    key = macro_data.KEY_MACRO
+    for i in range(0, len(key), 4):
+        cols = st.columns(4)
+        for j, sid in enumerate(key[i:i + 4]):
+            card_metric(sid, cols[j])
+    # all indicators table
+    st.write("**All indicators**")
+    rows = []
+    for m in macro_data.MACRO_SERIES:
+        p = data.get(m["id"]) or {}
+        if p.get("error") or p.get("latest") is None:
+            rows.append({"Category": m["category"], "Indicator": m["label"], "Latest": "n/a",
+                         "Previous": "n/a", "Change": "n/a", "Unit": m["unit"],
+                         "Data date": "-", "Frequency": m["freq"], "Description": m["desc"]})
+            continue
+        chg = p.get("change")
+        chg_s = ""
+        if chg is not None:
+            try:
+                if m["unit"] in ("%", "pp"):
+                    chg_s = f"{chg:+.2f} pp"
+                elif m["unit"] == "k jobs":
+                    chg_s = f"{chg:+,.1f}k"
+                elif m["unit"] == "$/bbl":
+                    chg_s = f"${chg:+,.2f}"
+                else:
+                    chg_s = f"{chg:+,.2f}"
+            except Exception:
+                chg_s = ""
+        rows.append({"Category": m["category"], "Indicator": m["label"],
+                     "Latest": macro_data.format_macro_value(p),
+                     "Previous": macro_data.format_macro_value(p, p.get("previous")),
+                     "Change": chg_s, "Unit": m["unit"], "Data date": p.get("latest_date"),
+                     "Frequency": m["freq"], "Description": m["desc"]})
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    st.write("**Indicator chart explorer**")
+    labels = {f"{m['label']} ({m['id']}) — {m['category']}": m["id"] for m in macro_data.MACRO_SERIES}
+    sel = st.selectbox("Select indicator", list(labels.keys()), key="macro_indicator_sel")
+    sid = labels[sel]
+    p = data.get(sid) or {}
+    if p.get("latest") is None:
+        st.info(f"Data unavailable for {sid}: {p.get('error', 'unknown error')}")
+    else:
+        st.caption(p.get("desc") or "")
+        period = st.radio("Period", ["1Y", "3Y", "5Y", "10Y"], index=2, horizontal=True, key="macro_period")
+        years = {"1Y": 1, "3Y": 3, "5Y": 5, "10Y": 10}[period]
+        try:
+            import plotly.graph_objects as go
+            df = pd.DataFrame({"Date": pd.to_datetime(p["dates"]), "Value": p["values"]})
+            cutoff = df["Date"].max() - pd.DateOffset(years=years)
+            df = df[df["Date"] >= cutoff]
+            fig = go.Figure(data=[go.Scatter(x=df["Date"], y=df["Value"], mode="lines",
+                                             line=dict(color="#1f3864", width=2), name=p["label"])])
+            fig.update_layout(title=f"{p['label']} — last {period}", height=420,
+                              xaxis_title="Date", yaxis_title=p.get("unit", ""),
+                              margin=dict(t=55, b=40, l=45, r=20))
+            if p.get("unit") == "pp":
+                fig.add_hline(y=0, line_color="#c00000", line_dash="dash", line_width=1)
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception as e:
+            st.info(f"Chart unavailable: {e}")
+        st.caption(f"Latest: {macro_data.format_macro_value(p)} ({p.get('latest_date')}) | "
+                   f"Fetched: {p.get('fetched_at', 'n/a')} | Source: FRED {sid}")
+
+
+def render_worldbank_page(conn):
+    st.subheader("Global Macroeconomic Rankings (World Bank)")
+    st.caption("World Bank World Development Indicators — country rankings, world map and trends. "
+               "Data is annual and cached; some countries/years may be missing. "
+               "Note: cultural indices such as individualism are not part of World Bank data.")
+    codes = {meta["label"]: code for code, meta in worldbank_data.WORLD_BANK_INDICATORS.items()}
+    sel_label = st.selectbox("Select World Bank indicator", list(codes.keys()), key="wb_indicator_sel")
+    code = codes[sel_label]
+    with st.spinner("Loading World Bank data…"):
+        payload, meta = worldbank_data.get_wb_indicator(conn, code)
+    if not payload or payload.get("error") or not payload.get("rows"):
+        st.info(f"World Bank data unavailable for {sel_label}: {(payload or {}).get('error', 'no rows')}")
+        return
+    years = payload.get("years") or []
+    if not years:
+        st.info("No years available.")
+        return
+    year = st.selectbox("Year", years, index=0, key="wb_year_sel")
+    rows = [r for r in payload["rows"] if int(r[2]) == int(year)]
+    df = pd.DataFrame(rows, columns=["ISO3", "Country", "Year", "Value"]).sort_values("Value", ascending=False).reset_index(drop=True)
+    df["Rank"] = df.index + 1
+    fmt = meta["format"]
+    df_disp = df[["Rank", "Country", "ISO3", "Value"]].copy()
+    df_disp["Value"] = df_disp["Value"].apply(lambda v: worldbank_data.format_wb_value(v, fmt))
+    # headline metrics
+    if len(df):
+        top = df.iloc[0]; bottom = df.iloc[-1]
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Countries / economies", f"{len(df)}")
+        c2.metric("Highest", f"{top['Country']}: {worldbank_data.format_wb_value(top['Value'], fmt)}")
+        c3.metric("Lowest", f"{bottom['Country']}: {worldbank_data.format_wb_value(bottom['Value'], fmt)}")
+        med = float(df["Value"].median())
+        c4.metric("Median", worldbank_data.format_wb_value(med, fmt))
+    try:
+        import plotly.graph_objects as go
+        # Choropleth map
+        fig_map = go.Figure(data=[go.Choropleth(
+            locations=df["ISO3"], z=df["Value"].astype(float),
+            text=df["Country"], locationmode="ISO-3",
+            colorscale="YlGnBu", marker_line_color="white", marker_line_width=0.4,
+            colorbar=dict(title=meta["unit"]),
+            hovertemplate="%{text}<br>" + meta["label"] + ": %{z:,.2f}<extra></extra>")])
+        fig_map.update_layout(title=f"{meta['label']} by country ({year})", height=500,
+                              margin=dict(t=55, b=10, l=10, r=10),
+                              geo=dict(showframe=False, projection_type="natural earth"))
+        st.plotly_chart(fig_map, use_container_width=True)
+        # Top / bottom bar chart
+        n = min(12, len(df))
+        top_df = df.head(n)
+        bot_df = df.tail(n).sort_values("Value")
+        bcol1, bcol2 = st.columns(2)
+        with bcol1:
+            fig_top = go.Figure(data=[go.Bar(x=top_df["Value"], y=top_df["Country"], orientation="h",
+                                             marker_color="#2e75b6",
+                                             hovertemplate="%{y}<br>" + meta["label"] + ": %{x:,.2f}<extra></extra>")])
+            fig_top.update_layout(title=f"Top {n} — {year}", height=380, yaxis=dict(autorange="reversed"),
+                                  margin=dict(t=50, b=30, l=120, r=20))
+            st.plotly_chart(fig_top, use_container_width=True)
+        with bcol2:
+            fig_bot = go.Figure(data=[go.Bar(x=bot_df["Value"], y=bot_df["Country"], orientation="h",
+                                             marker_color="#c55a11",
+                                             hovertemplate="%{y}<br>" + meta["label"] + ": %{x:,.2f}<extra></extra>")])
+            fig_bot.update_layout(title=f"Bottom {n} — {year}", height=380, yaxis=dict(autorange="reversed"),
+                                  margin=dict(t=50, b=30, l=120, r=20))
+            st.plotly_chart(fig_bot, use_container_width=True)
+    except Exception as e:
+        st.info(f"Charts unavailable: {e}")
+    st.write("**Country trend**")
+    clist = df["ISO3"].tolist()
+    iso = st.selectbox("Select country for historical trend", clist,
+                       format_func=lambda x: f"{df.loc[df.ISO3 == x, 'Country'].iloc[0]} ({x})",
+                       key="wb_country_sel")
+    if iso:
+        trend_rows = [r for r in payload["rows"] if r[0] == iso]
+        tdf = pd.DataFrame(trend_rows, columns=["ISO3", "Country", "Year", "Value"]).sort_values("Year")
+        try:
+            import plotly.graph_objects as go
+            fig = go.Figure(data=[go.Scatter(x=tdf["Year"], y=tdf["Value"], mode="lines+markers",
+                                             line=dict(color="#1f3864", width=2),
+                                             hovertemplate="%{x}<br>" + meta["label"] + ": %{y:,.2f}<extra></extra>")])
+            fig.update_layout(title=f"{tdf['Country'].iloc[0]} — {meta['label']}", height=380,
+                              xaxis_title="Year", yaxis_title=meta["unit"],
+                              margin=dict(t=55, b=40, l=45, r=20))
+            st.plotly_chart(fig, use_container_width=True)
+        except Exception:
+            st.dataframe(tdf, use_container_width=True, hide_index=True)
+    st.write(f"**Full ranking — {meta['label']} ({year})**")
+    st.dataframe(df_disp, use_container_width=True, hide_index=True)
+    st.caption(f"Source: World Bank WDI indicator {code} | Fetched: {payload.get('fetched_at', 'n/a')} "
+               f"| Available years: {years[0]} down to {years[-1]}")
 
 
 def show_weight_pie(conn, account_id, height=360):
@@ -739,14 +1128,15 @@ if st.sidebar.button("Logout"):
     conn.close()
     st.rerun()
 
-pages = ["Dashboard", "Asset Detail", "History", "Performance Report", "Class & Group", "Leaderboard"]
+pages = ["Dashboard", "Asset Detail", "Macro Indicators", "Global Macro (World Bank)",
+         "History", "Performance Report", "Class & Group", "Leaderboard"]
 if acc["can_trade"] == 1:
     pages.insert(1, "Trade")
 if acc["role"] == "admin":
     pages.insert(-1, "Approvals")
     pages.append("Admin")
 if acc["role"] == "ta":
-    pages = ["TA Inbox", "Asset Detail", "Leaderboard"]
+    pages = ["TA Inbox", "Asset Detail", "Macro Indicators", "Global Macro (World Bank)", "Leaderboard"]
 if acc["role"] in ("student", "test_student", "admin"):
     pages.insert(pages.index("History"), "Messages")
 
@@ -829,6 +1219,10 @@ elif page == "Asset Detail":
     st.caption(f"**{asset['name']}** — Type: {asset['asset_type']} | Asset class: {asset['asset_class']} | "
                f"Sector: {asset['sector']} | Style: {asset['style']} | Benchmark class: {asset['benchmark_class']} | "
                f"Liquidity: {asset['liquidity_tier']} ({float(asset['spread_bps'] or 0):.1f} bps)")
+    if str(asset.get("asset_type") or "").lower() == "stock":
+        show_company_background(conn, ticker, asset)
+    else:
+        show_etf_intro(conn, ticker, asset)
 
     ind = market_extras.asset_indicators(conn, ticker)
     if not ind:
@@ -895,6 +1289,9 @@ elif page == "Asset Detail":
                 except Exception:
                     st.write(f[key])
 
+    if str(asset.get("asset_type") or "").lower() == "stock":
+        show_peer_comparison(conn, ticker, asset)
+
     st.subheader(f"{ticker} News")
     if st.button("Refresh news for this asset", key="asset_news_refresh"):
         with st.spinner("Loading news…"):
@@ -914,6 +1311,18 @@ elif page == "Asset Detail":
                 items = []
         st.session_state[f"_news_{ticker}"] = items
     render_news(items, f"No recent news found for {ticker}.")
+
+# ---------------------------------------------------------------------------
+# Macro Indicators (FRED)
+# ---------------------------------------------------------------------------
+elif page == "Macro Indicators":
+    render_macro_page(conn)
+
+# ---------------------------------------------------------------------------
+# Global Macro (World Bank)
+# ---------------------------------------------------------------------------
+elif page == "Global Macro (World Bank)":
+    render_worldbank_page(conn)
 
 # ---------------------------------------------------------------------------
 # Trade

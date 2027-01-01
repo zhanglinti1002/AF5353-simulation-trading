@@ -107,6 +107,16 @@ STRATEGY_EXPERTS = {
 # Fundamentals / news cache (hours)
 CACHE_FUNDAMENTALS_HOURS = 24
 CACHE_NEWS_MINUTES = 30
+CACHE_MACRO_HOURS = 24
+CACHE_WORLD_BANK_HOURS = 168
+
+# Industry peer groups for our individual stocks
+STOCK_PEERS = {
+    "AAPL": ["AAPL", "MSFT", "GOOGL", "AMZN", "META", "HPQ"],
+    "KO": ["KO", "PEP", "MNST", "KDP", "COKE"],
+    "TSLA": ["TSLA", "GM", "F", "RIVN", "LCID", "NIO"],
+    "WMT": ["WMT", "COST", "TGT", "KR", "DG", "DLTR"],
+}
 
 # Short selling / margin financing costs (annual rates, accrued daily on trading days)
 SHORT_BORROW_RATE_ANNUAL = 0.02        # 2% p.a. on short market value

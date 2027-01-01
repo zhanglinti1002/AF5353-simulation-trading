@@ -49,7 +49,9 @@ CREATE TABLE IF NOT EXISTS assets (
     liquidity_tier   TEXT,
     adv_usd          REAL,
     benchmark_included INTEGER NOT NULL DEFAULT 1,
-    benchmark_class  TEXT
+    benchmark_class  TEXT,
+    benchmark_index  TEXT,
+    market_focus     TEXT
 );
 
 CREATE TABLE IF NOT EXISTS prices (
@@ -434,7 +436,8 @@ MIGRATION_COLUMNS = {
     "assets": [("asset_class", "TEXT"), ("sector", "TEXT"), ("style", "TEXT"),
                ("spread_bps", "REAL"), ("liquidity_tier", "TEXT"), ("adv_usd", "REAL"),
                ("benchmark_included", "INTEGER NOT NULL DEFAULT 1"),
-               ("benchmark_class", "TEXT")],
+               ("benchmark_class", "TEXT"),
+               ("benchmark_index", "TEXT"), ("market_focus", "TEXT")],
     "trades": [("reference_price", "REAL"), ("spread_cost", "REAL"),
                ("impact_cost", "REAL"), ("slippage_bps", "REAL"),
                ("trading_log", "TEXT"), ("trade_pnl", "REAL"),
@@ -540,14 +543,15 @@ def sync_assets_from_csv(conn, csv_path=None):
             """INSERT OR REPLACE INTO assets
                (ticker, name, asset_type, category, country_or_sector, allow_long, allow_short,
                 active, asset_class, sector, style, spread_bps, liquidity_tier, adv_usd,
-                benchmark_included, benchmark_class)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                benchmark_included, benchmark_class, benchmark_index, market_focus)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (ticker, r.get("name", ticker), r.get("asset_type", "ETF"),
              _val("category", ""), _val("country_or_sector", ""),
              int(_val("allow_long", 1)), int(_val("allow_short", 0)), 1,
              _val("asset_class"), _val("sector"), _val("style"),
              _val("spread_bps"), _val("liquidity_tier"), _val("adv_usd"),
-             int(_val("benchmark_included", 1)), _val("benchmark_class")))
+             int(_val("benchmark_included", 1)), _val("benchmark_class"),
+             _val("benchmark_index"), _val("market_focus")))
         n += 1
     conn.commit()
     return n
