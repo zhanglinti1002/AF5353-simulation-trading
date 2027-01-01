@@ -118,8 +118,19 @@ def build_frames(conn, account_id):
             bmap[dates[i]] = (float(br["bench_equity"]), float(br["bench_ret"]))
 
     # Daily_Portfolio
+    trade_cost_by_date = {}
+    for tr in conn.execute(
+            "SELECT date, COALESCE(SUM(COALESCE(spread_cost,0)+COALESCE(impact_cost,0)+COALESCE(fee,0)),0) AS c "
+            "FROM trades WHERE account_id=? AND COALESCE(voided,0)=0 GROUP BY date", (account_id,)).fetchall():
+        trade_cost_by_date[str(tr["date"])] = float(tr["c"] or 0)
+    trade_cost_dates = sorted(trade_cost_by_date)
+    import bisect as _bisect
+    _cost_prefix = [0.0]
+    for _td in trade_cost_dates:
+        _cost_prefix.append(_cost_prefix[-1] + trade_cost_by_date[_td])
     dp = []
     prev_eq = None
+    cum_financing = 0.0
     for r in rows:
         d = str(r["date"])
         eq = float(r["equity"])
@@ -132,9 +143,17 @@ def build_frames(conn, account_id):
         if prev_eq is None:
             bench_val = init_cash
             bench_ret = 0.0
+        cum_financing += float(r.get("financing_cost") or 0)
+        cum_trade_cost = _cost_prefix[_bisect.bisect_right(trade_cost_dates, d)]
+        total_cost = cum_trade_cost + cum_financing
         dp.append({
             "Date": d,
             "Portfolio_Value": round(eq, 4),
+            "Portfolio_Value_Net": round(eq, 4),
+            "Portfolio_Value_Gross": round(eq + total_cost, 4),
+            "Cumulative_All_Costs": round(total_cost, 4),
+            "Cumulative_Trading_Costs": round(cum_trade_cost, 4),
+            "Cumulative_Financing_Costs": round(cum_financing, 4),
             "Cash_Tbill": round(float(r["cash"] or 0), 4),
             "Long_MV": round(float(r["long_mv"] or 0), 4),
             "Short_MV": round(float(r["short_mv"] or 0), 4),

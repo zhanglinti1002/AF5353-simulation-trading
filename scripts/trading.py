@@ -68,6 +68,49 @@ def _account(conn, account_id):
     return dict(row) if row else None
 
 
+def cost_summary(conn, account_id, as_of_date=None):
+    """Cumulative trading + financing costs for an account up to as_of_date.
+
+    Returns dict with spread_cost, impact_cost, fees, borrow_cost, margin_interest,
+    financing_cost, trading_cost, total_cost. Voided trades are excluded.
+    """
+    t_sql = ("SELECT COALESCE(SUM(spread_cost),0) AS spread_cost, "
+             "COALESCE(SUM(impact_cost),0) AS impact_cost, COALESCE(SUM(fee),0) AS fees "
+             "FROM trades WHERE account_id=? AND COALESCE(voided,0)=0")
+    t_params = [account_id]
+    if as_of_date:
+        t_sql += " AND date<=?"
+        t_params.append(str(as_of_date))
+    tr = conn.execute(t_sql, tuple(t_params)).fetchone()
+    spread = float(tr["spread_cost"] or 0) if tr else 0.0
+    impact = float(tr["impact_cost"] or 0) if tr else 0.0
+    fees = float(tr["fees"] or 0) if tr else 0.0
+    d_sql = ("SELECT COALESCE(SUM(borrow_cost),0) AS borrow_cost, "
+             "COALESCE(SUM(margin_interest),0) AS margin_interest, "
+             "COALESCE(SUM(COALESCE(financing_cost, COALESCE(borrow_cost,0)+COALESCE(margin_interest,0))),0) AS financing "
+             "FROM daily_costs WHERE account_id=?")
+    d_params = [account_id]
+    if as_of_date:
+        d_sql += " AND date<=?"
+        d_params.append(str(as_of_date))
+    dc = conn.execute(d_sql, tuple(d_params)).fetchone()
+    borrow = float(dc["borrow_cost"] or 0) if dc else 0.0
+    margin_int = float(dc["margin_interest"] or 0) if dc else 0.0
+    financing = float(dc["financing"] or 0) if dc else 0.0
+    trading_cost = spread + impact + fees
+    total_cost = trading_cost + financing
+    return {
+        "spread_cost": round(spread, 6),
+        "impact_cost": round(impact, 6),
+        "fees": round(fees, 6),
+        "borrow_cost": round(borrow, 6),
+        "margin_interest": round(margin_int, 6),
+        "financing_cost": round(financing, 6),
+        "trading_cost": round(trading_cost, 6),
+        "total_cost": round(total_cost, 6),
+    }
+
+
 def _reject(conn, account_id, date, ticker, side, quantity, reason):
     conn.execute(
         """INSERT INTO order_log (account_id, date, ticker, side, quantity, status, reject_reason)
