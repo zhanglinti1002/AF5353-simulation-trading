@@ -1,0 +1,37 @@
+name: Daily market data and portfolio update
+
+on:
+  schedule:
+    # 22:30 UTC Monday-Friday = after US market close (approx. 5:30pm/6:30pm ET; 6:30am HKT next day)
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  daily-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run daily update (prices, T-bill, daily close, teacher suggestion)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_MODEL: deepseek-chat
+          PYTHONUNBUFFERED: "1"
+        run: python scripts/run_daily_automation.py --fetch
