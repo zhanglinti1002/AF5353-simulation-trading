@@ -65,6 +65,25 @@ def import_students(conn, csv_path):
         )
         added.append(acc_id)
     conn.commit()
+    # Give newly imported students the standard all-Cash/T-bill backfill history
+    # (2025-01-02 through the latest available price date), unless they already have snapshots.
+    if added:
+        try:
+            import replay_engine
+        except Exception:
+            try:
+                from scripts import replay_engine
+            except Exception:
+                replay_engine = None
+        if replay_engine is not None:
+            for acc_id in added:
+                try:
+                    has = conn.execute(
+                        "SELECT COUNT(*) FROM portfolio_daily WHERE account_id=?", (acc_id,)).fetchone()[0]
+                    if not has:
+                        replay_engine.replay_account_history(conn, acc_id)
+                except Exception as e:
+                    print(f"Warning: history backfill for {acc_id} skipped: {e}")
     return {"added": added, "skipped": skipped}
 
 

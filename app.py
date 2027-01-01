@@ -1,5 +1,6 @@
 """AF5353 Simulation Trading — Streamlit web app."""
 
+import base64
 import io
 import json
 import sys
@@ -21,8 +22,84 @@ import trading
 import analytics
 import market_extras
 import report_pdf
+import export_data
+import ta_workflow
 
 st.set_page_config(page_title="AF5353 Simulation Trading", layout="wide")
+
+ASSETS_DIR = ROOT / "assets"
+
+
+def _b64_file(path):
+    try:
+        return base64.b64encode(Path(path).read_bytes()).decode("ascii")
+    except Exception:
+        return ""
+
+
+def _inject_theme():
+    bg_b64 = _b64_file(ASSETS_DIR / "tradingbackground.webp") or _b64_file(ASSETS_DIR / "tradingbackground.png")
+    bg_url = f"url(data:image/webp;base64,{bg_b64})" if bg_b64 else "none"
+    st.markdown(f"""
+    <style>
+    .stApp {{
+        background-image: linear-gradient(rgba(248, 250, 253, 0.90), rgba(248, 250, 253, 0.94)), {bg_url};
+        background-size: cover;
+        background-position: center center;
+        background-attachment: fixed;
+        background-repeat: no-repeat;
+    }}
+    [data-testid="stSidebar"] > div:first-child {{
+        background-color: rgba(255, 255, 255, 0.92);
+    }}
+    [data-testid="stHeader"] {{
+        background: rgba(255, 255, 255, 0.55);
+    }}
+    .polyu-logo-wrap {{
+        padding: 2px 0 10px 0;
+    }}
+    .polyu-logo-wrap img {{
+        width: 100%;
+        max-width: 175px;
+        height: auto;
+        display: block;
+    }}
+    .login-logo-wrap {{
+        max-width: 310px;
+        margin: 10px 0 8px 0;
+    }}
+    .login-logo-wrap img {{
+        width: 100%;
+        height: auto;
+    }}
+    .news-badge {{
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 10px;
+        font-size: 11px;
+        font-weight: 600;
+        color: white;
+        margin-left: 6px;
+    }}
+    .news-highlight {{
+        background-color: #fff3cd;
+        color: #7a4f00;
+        font-weight: 700;
+        padding: 0 2px;
+        border-radius: 3px;
+    }}
+    </style>
+    """, unsafe_allow_html=True)
+
+
+def _logo_html(css_class="polyu-logo-wrap"):
+    logo_b64 = _b64_file(ASSETS_DIR / "polyu_logo.png")
+    if not logo_b64:
+        return ""
+    return f'<div class="{css_class}"><img src="data:image/png;base64,{logo_b64}" alt="PolyU"></div>'
+
+
+_inject_theme()
 
 
 # ---------------------------------------------------------------------------
@@ -168,47 +245,27 @@ def get_portfolio(conn, account_id, date=None):
 
 
 def build_daily_balance_excel(conn, account_id):
-    """Build an Excel workbook (bytes) with Daily_Balance, Daily_Holdings, Class_Weights."""
-    bal = pd.read_sql_query(
-        """SELECT date, cash, risk_free_balance, long_mv, short_mv, short_collateral,
-                  equity, daily_pnl, total_return, num_assets, num_long_positions,
-                  num_short_positions, margin_call, forced_cover
-           FROM portfolio_daily WHERE account_id=? ORDER BY date""",
-        conn, params=(account_id,),
-    )
-    bal.columns = [
-        "Date", "Cash_Tbill", "Risk_Free_Balance", "Long_Market_Value",
-        "Short_Market_Value", "Short_Collateral", "Total_Equity", "Daily_PnL",
-        "Total_Return", "Num_Assets", "Num_Long_Positions", "Num_Short_Positions",
-        "Margin_Call", "Forced_Cover",
-    ]
+    """Build an Excel workbook (bytes) with Daily_Portfolio, Daily_Asset_Class,
+    Daily_Class_Wide, Trades and Latest_Holdings sheets."""
+    frames = export_data.build_frames(conn, account_id)
     hold = pd.read_sql_query(
-        """SELECT h.date, h.ticker, a.name, a.asset_type, h.side, h.quantity,
+        """SELECT h.date, h.ticker, a.name, a.asset_class, h.side, h.quantity,
                   h.close_price, h.market_value, h.weight, h.avg_cost,
                   h.unrealized_pnl, h.unrealized_pnl_pct, h.daily_pnl
            FROM portfolio_daily_holdings h
            LEFT JOIN assets a ON h.ticker = a.ticker
-           WHERE h.account_id=? ORDER BY h.date, h.side, h.ticker""",
+           WHERE h.account_id=? ORDER BY h.date DESC, h.side, h.ticker
+           LIMIT 200""",
         conn, params=(account_id,),
     )
-    hold.columns = [
-        "Date", "Ticker", "Name", "Asset_Type", "Side", "Quantity", "Close_Price",
-        "Market_Value", "Weight", "Avg_Cost", "Unrealized_PnL",
-        "Unrealized_PnL_Pct", "Daily_PnL",
-    ]
-    cw = analytics.daily_class_weights(conn, account_id)
-    if len(cw):
-        cw = cw.rename(columns={
-            "date": "Date", "asset_class": "Asset_Class", "signed_value": "Net_Value",
-            "weight": "Net_Weight", "long_mv": "Long_MV", "short_mv": "Short_MV",
-            "daily_pnl": "Daily_PnL",
-        })
+    hold.columns = ["Date", "Ticker", "Name", "Asset_Class", "Side", "Quantity",
+                    "Close_Price", "Market_Value", "Weight", "Avg_Cost",
+                    "Unrealized_PnL", "Unrealized_PnL_Pct", "Daily_PnL"]
     bio = io.BytesIO()
     with pd.ExcelWriter(bio, engine="openpyxl") as writer:
-        bal.to_excel(writer, sheet_name="Daily_Balance", index=False)
-        hold.to_excel(writer, sheet_name="Daily_Holdings", index=False)
-        if len(cw):
-            cw.to_excel(writer, sheet_name="Class_Weights", index=False)
+        for name, df in frames.items():
+            df.to_excel(writer, sheet_name=name[:31], index=False)
+        hold.to_excel(writer, sheet_name="Latest_Holdings", index=False)
     return bio.getvalue()
 
 
@@ -216,7 +273,7 @@ def get_trades(conn, account_id=None):
     q = """SELECT t.trade_id, t.account_id, t.date, t.ticker, a.name, t.side,
                   t.quantity, t.price, t.reference_price, t.spread_cost, t.impact_cost,
                   t.slippage_bps, t.amount, t.fee, t.realized_pnl, t.trade_pnl,
-                  t.forced, t.trading_log, t.note
+                  t.realized_attributed, t.voided, t.forced, t.trading_log, t.note
            FROM trades t LEFT JOIN assets a ON t.ticker = a.ticker"""
     if account_id:
         return pd.read_sql_query(q + " WHERE t.account_id=? ORDER BY t.trade_id DESC", conn, params=(account_id,))
@@ -332,6 +389,11 @@ def show_metrics_cards(conn, m, role):
     c14.metric("Win Rate (closed)", _pct(m.get("win_rate"), 1))
     c15.metric("Trading Log Quality", f"{float(m.get('trading_log_quality') or 0):.2f} / 1.00")
     c16.metric("Composite Score", f"{float(m.get('composite_score') or 0):.1f}" if role == "student" else "n/a")
+    c17, c18, c19, c20 = st.columns(4)
+    c17.metric("Total Financing Costs", _money(m.get("total_financing_cost")))
+    c18.metric("Short Borrow Cost", _money(m.get("total_borrow_cost")))
+    c19.metric("Margin Interest", _money(m.get("total_margin_interest")))
+    c20.metric("Annualized Return", _pct(m.get("annualized_return")))
 
 
 def show_equity_chart(conn, account_id, height=320):
@@ -442,6 +504,16 @@ def show_daily_pnl_table(conn, account_id, max_rows=None):
     st.dataframe(pd.DataFrame(out), use_container_width=True, hide_index=True)
 
 
+def _highlight_text(text, highlights):
+    import html as _html
+    import re as _re
+    s = _html.escape(str(text or ""))
+    for kw in sorted(set([str(k) for k in (highlights or []) if str(k).strip()]), key=len, reverse=True):
+        pattern = _re.compile(r"(?<![A-Za-z])" + _re.escape(_html.escape(kw)) + r"(?![A-Za-z])", _re.I)
+        s = pattern.sub(lambda m: f'<span class="news-highlight">{m.group(0)}</span>', s)
+    return s
+
+
 def render_news(items, empty_msg="No news available right now."):
     if not items:
         st.info(empty_msg)
@@ -451,11 +523,114 @@ def render_news(items, empty_msg="No news available right now."):
         link = str(it.get("link") or "").strip()
         src = str(it.get("source") or "").strip()
         pub = str(it.get("published") or "").strip()
+        imp = str(it.get("importance") or "Low").strip()
+        color = {"High": "#c00000", "Medium": "#c55a11"}.get(imp, "#7f7f7f")
         if link:
-            st.markdown(f"- [{title}]({link})")
+            st.markdown(f"**[{title}]({link})**")
         else:
-            st.markdown(f"- {title}")
-        st.caption(f"{src} · {pub}")
+            st.markdown(f"**{title}**")
+        st.markdown(
+            f'<span class="news-badge" style="background:{color};">{imp} importance</span>'
+            f' &nbsp; <span style="color:#666;font-size:12px;">{src} · {pub}</span>',
+            unsafe_allow_html=True)
+        summary = str(it.get("summary") or "").strip()
+        highlights = it.get("highlights") or []
+        if summary:
+            st.markdown(_highlight_text(summary, highlights), unsafe_allow_html=True)
+        elif highlights:
+            st.markdown("**Key terms:** " + ", ".join(f"`{k}`" for k in highlights))
+        if highlights:
+            st.caption("Key terms: " + ", ".join(highlights))
+        st.markdown("---")
+
+
+def show_weight_pie(conn, account_id, height=360):
+    try:
+        import plotly.graph_objects as go
+    except Exception:
+        st.info("Install plotly to view the average-weighting pie chart.")
+        return
+    aw = export_data.average_class_weights(conn, account_id)
+    if len(aw) == 0:
+        st.info("No asset-class weight history yet.")
+        return
+    fig = go.Figure(data=[go.Pie(
+        labels=aw["Asset_Class"], values=aw["Share"], hole=0.42,
+        textinfo="label+percent", hovertemplate="%{label}<br>Share: %{percent}<extra></extra>",
+        marker=dict(line=dict(color="#ffffff", width=1.5)))])
+    title = "Average Portfolio Weighting by Asset Class"
+    if bool(aw["Has_Short"].any()):
+        title += " (gross exposure shares; shorts included)"
+    fig.update_layout(title=title, height=height, margin=dict(t=50, b=20, l=20, r=20),
+                      legend=dict(orientation="h", y=-0.05))
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def show_daily_pnl_bar(conn, account_id, height=320):
+    try:
+        import plotly.graph_objects as go
+    except Exception:
+        st.info("Install plotly to view the daily gain/loss bar chart.")
+        return
+    pnl = export_data.daily_pnl_frame(conn, account_id)
+    if len(pnl) == 0:
+        st.info("No daily gain/loss history yet.")
+        return
+    colors = ["#2ca02c" if v >= 0 else "#d62728" for v in pnl["Daily_PnL"].values]
+    fig = go.Figure(data=[go.Bar(
+        x=pnl["Date"], y=pnl["Daily_PnL"], marker_color=colors,
+        hovertemplate="%{x}<br>Daily P&L: $%{y:,.2f}<extra></extra>", name="Daily P&L")])
+    fig.update_layout(title="Daily Gain / Loss ($)", height=height, xaxis_title="Date",
+                      yaxis_title="Daily P&L ($)", bargap=0.15,
+                      margin=dict(t=50, b=40, l=40, r=20))
+    fig.add_hline(y=0, line_color="#333333", line_width=0.8)
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def show_candlestick(conn, ticker):
+    try:
+        import plotly.graph_objects as go
+        from plotly.subplots import make_subplots
+    except Exception:
+        st.info("Install plotly to view the candlestick chart.")
+        return
+    range_label = st.radio("Chart period", ["1M", "3M", "6M", "1Y", "2Y", "Max"],
+                           index=2, horizontal=True, key=f"candle_range_{ticker}")
+    days_map = {"1M": 22, "3M": 63, "6M": 126, "1Y": 252, "2Y": 504, "Max": 2000}
+    n_days = days_map.get(range_label, 252)
+    hist = market_extras.price_history(conn, ticker, days=max(n_days + 220, 450), ohlc=True)
+    if len(hist) == 0:
+        st.info("No price history available for candlestick chart.")
+        return
+    hist["SMA 50"] = hist["close"].rolling(50).mean()
+    hist["LMA 200"] = hist["close"].rolling(200).mean()
+    plot_df = hist.tail(n_days).copy()
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True,
+                        vertical_spacing=0.04, row_heights=[0.76, 0.24])
+    fig.add_trace(go.Candlestick(
+        x=plot_df["date"], open=plot_df["open"], high=plot_df["high"],
+        low=plot_df["low"], close=plot_df["close"], name=ticker,
+        increasing_line_color="#26a69a", increasing_fillcolor="#26a69a",
+        decreasing_line_color="#ef5350", decreasing_fillcolor="#ef5350"), row=1, col=1)
+    if plot_df["SMA 50"].notna().any():
+        fig.add_trace(go.Scatter(x=plot_df["date"], y=plot_df["SMA 50"], mode="lines",
+                                 name="SMA 50", line=dict(color="#f39c12", width=1.3)), row=1, col=1)
+    if plot_df["LMA 200"].notna().any():
+        fig.add_trace(go.Scatter(x=plot_df["date"], y=plot_df["LMA 200"], mode="lines",
+                                 name="LMA 200", line=dict(color="#2980b9", width=1.3)), row=1, col=1)
+    if "volume" in plot_df.columns and plot_df["volume"].notna().any():
+        vcolors = ["#26a69a" if c >= o else "#ef5350"
+                   for c, o in zip(plot_df["close"], plot_df["open"])]
+        fig.add_trace(go.Bar(x=plot_df["date"], y=plot_df["volume"], name="Volume",
+                             marker_color=vcolors, opacity=0.75), row=2, col=1)
+    fig.update_layout(
+        title=f"{ticker} — Daily Candlestick Chart ({range_label})",
+        height=560, xaxis_rangeslider_visible=False, hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.01, x=0, xanchor="left"),
+        margin=dict(t=55, b=35, l=45, r=20), template="plotly_white")
+    fig.update_yaxes(title_text="Price ($)", row=1, col=1)
+    fig.update_yaxes(title_text="Volume", row=2, col=1)
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def get_pdf_cached(conn, account_id, force=False):
@@ -524,6 +699,7 @@ FUND_GROUPS = [
 # Login
 # ---------------------------------------------------------------------------
 if "account_id" not in st.session_state:
+    st.markdown(_logo_html("login-logo-wrap"), unsafe_allow_html=True)
     st.title("AF5353 Simulation Trading")
     st.caption("Student virtual trading platform — login with your account ID and password")
     with st.form("login_form"):
@@ -552,6 +728,7 @@ acc = db.get_account(conn, account_id)
 # ---------------------------------------------------------------------------
 # Sidebar navigation
 # ---------------------------------------------------------------------------
+st.sidebar.markdown(_logo_html(), unsafe_allow_html=True)
 st.sidebar.title("AF5353 Trading")
 st.sidebar.write(f"**{acc['display_name']}**")
 st.sidebar.write(f"ID: `{acc['account_id']}` | Role: `{acc['role']}`")
@@ -566,7 +743,12 @@ pages = ["Dashboard", "Asset Detail", "History", "Performance Report", "Class & 
 if acc["can_trade"] == 1:
     pages.insert(1, "Trade")
 if acc["role"] == "admin":
+    pages.insert(-1, "Approvals")
     pages.append("Admin")
+if acc["role"] == "ta":
+    pages = ["TA Inbox", "Asset Detail", "Leaderboard"]
+if acc["role"] in ("student", "test_student", "admin"):
+    pages.insert(pages.index("History"), "Messages")
 
 page = st.sidebar.radio("Navigation", pages)
 
@@ -586,16 +768,23 @@ if page == "Dashboard":
     if m:
         show_metrics_cards(conn, m, acc["role"])
     show_equity_chart(conn, account_id, height=280)
+    c_left, c_right = st.columns(2)
+    with c_left:
+        show_weight_pie(conn, account_id, height=340)
+    with c_right:
+        show_daily_pnl_bar(conn, account_id, height=340)
     st.caption("Go to **Performance Report** for Brinson attribution, daily asset-class weights, "
                "daily gain/loss, per-trade P&L and the downloadable PDF report.")
 
-    st.subheader("Download my daily account balance")
-    st.caption("Excel file contains Daily_Balance, Daily_Holdings and Class_Weights.")
+    st.subheader("Download my account data")
+    st.caption("Excel file contains: Daily_Portfolio (portfolio value changes, daily/cumulative returns vs benchmark), "
+               "Daily_Asset_Class (weight, net value, daily return per asset class), Daily_Class_Wide, "
+               "Trades (realized & unrealized P&L per trade) and Latest_Holdings.")
     excel_bytes = build_daily_balance_excel(conn, account_id)
     st.download_button(
-        "Download daily balance Excel",
+        "Download account Excel (4 data sheets + holdings)",
         data=excel_bytes,
-        file_name=f"daily_balance_{account_id}.xlsx",
+        file_name=f"account_data_{account_id}.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key="download_daily_balance",
     )
@@ -662,14 +851,8 @@ elif page == "Asset Detail":
         row2[3].metric("52-Week Low", f"${ind['low_52w']:,.2f}" if ind.get("low_52w") else "n/a")
         row2[4].metric("From 52W High", _pct(ind.get("pct_from_52w_high")))
 
-        hist = market_extras.price_history(conn, ticker, days=760)
-        if len(hist):
-            hist["SMA 50"] = hist["close"].rolling(50).mean()
-            hist["LMA 200"] = hist["close"].rolling(200).mean()
-            tail = hist.tail(400).copy()
-            tail["Date"] = pd.to_datetime(tail["date"])
-            st.write("**Price chart (last ~400 trading days) with SMA 50 and LMA 200**")
-            st.line_chart(tail.set_index("Date")[["close", "SMA 50", "LMA 200"]], height=300)
+        st.write("**Daily Candlestick Chart**")
+        show_candlestick(conn, ticker)
 
     st.write("**Fundamentals & Reference Data**")
     st.caption("Source: Yahoo Finance via yfinance (cached for 24h; snapshot — values may be delayed or incomplete). "
@@ -759,6 +942,8 @@ elif page == "Trade":
                        "Execution price = latest close adjusted for simulated bid-ask spread + temporary market impact.")
         cash_now = float(db.get_account(conn, account_id)["cash"])
         st.info(f"Available cash / T-bill balance: ${cash_now:,.2f}")
+        st.caption(f"Financing costs: short borrow fee {float(config.SHORT_BORROW_RATE_ANNUAL)*100:.1f}%/year on short market value; "
+                   f"margin financing cost {float(config.MARGIN_FINANCING_RATE_ANNUAL)*100:.1f}%/year on leveraged exposure above equity, accrued daily.")
 
         option_labels = []
         for _, a in assets.iterrows():
@@ -847,17 +1032,15 @@ elif page == "Trade":
 elif page == "History":
     tabs = st.tabs(["Trades", "Daily Gain/Loss", "Daily Asset-Class Weights"])
     with tabs[0]:
-        trades = get_trades(conn, account_id)
-        st.write("**My trades**")
-        if len(trades) == 0:
+        tlist = export_data.trade_pnl_details(conn, account_id)
+        st.write("**My trades (realized & unrealized P&L)**")
+        if not tlist:
             st.info("No trades yet.")
         else:
-            dispt = trades.copy()
-            if "trading_log" in dispt.columns:
-                dispt["trading_log"] = dispt["trading_log"].fillna(dispt.get("note"))
-            st.dataframe(dispt, use_container_width=True, hide_index=True)
-            st.caption("trade_pnl = FIFO realized P&L for closing trades (SELL / COVER). "
-                       "reference_price = unadjusted close; price includes spread + impact.")
+            tdf = pd.DataFrame(tlist)
+            st.dataframe(tdf, use_container_width=True, hide_index=True)
+            st.caption("Opening trades (BUY/SHORT) show Unrealized P&L on remaining lots and any realized portion once partly/fully closed; "
+                       "closing trades (SELL/COVER) show FIFO Realized P&L. Execution price includes spread + impact.")
     with tabs[1]:
         st.write("**Daily gain/loss vs equal-weight 7-class benchmark**")
         show_daily_pnl_table(conn, account_id)
@@ -881,6 +1064,14 @@ elif page == "Performance Report":
         show_equity_chart(conn, account_id, height=320)
 
         st.markdown("---")
+        st.write("**Portfolio charts**")
+        ch1, ch2 = st.columns(2)
+        with ch1:
+            show_weight_pie(conn, account_id, height=360)
+        with ch2:
+            show_daily_pnl_bar(conn, account_id, height=360)
+
+        st.markdown("---")
         show_attribution(conn, account_id)
 
         st.markdown("---")
@@ -890,19 +1081,51 @@ elif page == "Performance Report":
         with tabs[1]:
             show_daily_pnl_table(conn, account_id)
         with tabs[2]:
-            trades = get_trades(conn, account_id)
-            if len(trades) == 0:
+            tlist = export_data.trade_pnl_details(conn, account_id)
+            if not tlist:
                 st.info("No trades yet.")
             else:
-                dispt = trades.copy()
-                if "trading_log" in dispt.columns:
-                    dispt["trading_log"] = dispt["trading_log"].fillna(dispt.get("note"))
-                st.dataframe(dispt, use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(tlist), use_container_width=True, hide_index=True)
+
+    st.markdown("---")
+    st.subheader("Download Account Data")
+    frames = export_data.build_frames(conn, account_id)
+    excel_bytes = build_daily_balance_excel(conn, account_id)
+    dc1, dc2, dc3, dc4 = st.columns(4)
+    with dc1:
+        st.download_button("Download Excel (all sheets)", data=excel_bytes,
+                           file_name=f"account_data_{account_id}.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                           key="perf_download_excel")
+    with dc2:
+        df = frames.get("Daily_Portfolio")
+        if df is not None:
+            st.download_button("CSV: Daily_Portfolio", data=df.to_csv(index=False).encode("utf-8"),
+                               file_name=f"{account_id}_Daily_Portfolio.csv", mime="text/csv",
+                               key=f"csv_Daily_Portfolio_{account_id}")
+    with dc3:
+        df = frames.get("Daily_Asset_Class")
+        if df is not None:
+            st.download_button("CSV: Daily_Asset_Class", data=df.to_csv(index=False).encode("utf-8"),
+                               file_name=f"{account_id}_Daily_Asset_Class.csv", mime="text/csv",
+                               key=f"csv_Daily_Asset_Class_{account_id}")
+    with dc4:
+        dfw = frames.get("Daily_Class_Wide")
+        if dfw is not None:
+            st.download_button("CSV: Daily_Class_Wide", data=dfw.to_csv(index=False).encode("utf-8"),
+                               file_name=f"{account_id}_Daily_Class_Wide.csv", mime="text/csv",
+                               key=f"csv_Daily_Class_Wide_{account_id}")
+        dft = frames.get("Trades")
+        if dft is not None:
+            st.download_button("CSV: Trades", data=dft.to_csv(index=False).encode("utf-8"),
+                               file_name=f"{account_id}_Trades.csv", mime="text/csv",
+                               key=f"csv_Trades_{account_id}")
 
     st.markdown("---")
     st.subheader("PDF Report")
-    st.caption("The PDF includes your performance metrics vs benchmark, equity curve, Brinson attribution, "
-               "daily asset-class weights, daily gain/loss, and every trade with its per-trade P&L and trading log.")
+    st.caption("The PDF includes your performance metrics vs benchmark, equity curve, average-weighting pie chart, "
+               "daily gain/loss bar chart, Brinson attribution, daily asset-class weights, daily gain/loss, "
+               "and every trade with realized/unrealized P&L and trading log.")
     if st.button("Generate PDF report", key="gen_pdf"):
         with st.spinner("Generating PDF report…"):
             try:
@@ -1108,6 +1331,211 @@ elif page == "Leaderboard":
                            "equity", "return_pct"]], use_container_width=True, hide_index=True)
     else:
         st.info("No reference accounts.")
+
+# ---------------------------------------------------------------------------
+# Student Messages / Correction Requests
+# ---------------------------------------------------------------------------
+elif page == "Messages":
+    st.subheader("Messages to TA / Correction Requests")
+    st.caption("Send a message to your TA or request to void a trade entered by mistake. "
+               "Void requests go: Student → TA → Teacher approval → TA executes void. Every step is logged with notes.")
+    tab_new, tab_my = st.tabs(["New Request", "My Requests"])
+    with tab_new:
+        req_label = st.radio("Request type", ["General message to TA", "Request to void a trade"],
+                             horizontal=True, key="msg_req_type")
+        req_type = "void_trade" if req_label.startswith("Request") else "message"
+        selected_trade_id = None
+        if req_type == "void_trade":
+            tlist = ta_workflow.get_student_trades(conn, account_id)
+            if not tlist:
+                st.info("You have no trades available to void.")
+            else:
+                opts = {}
+                for t in tlist:
+                    opts[f"#{t['trade_id']} | {t['date']} | {t['side']} {t['quantity']} {t['ticker']} @ {float(t['price']):,.2f}"] = int(t["trade_id"])
+                sel = st.selectbox("Select the erroneous trade", list(opts.keys()), key="msg_trade_sel")
+                selected_trade_id = opts.get(sel)
+        subj = st.text_input("Subject (optional)", key="msg_subject")
+        note = st.text_area("Note / reason (required)", key="msg_note",
+                            placeholder="e.g. I bought 500 shares by mistake — please void this trade. Treat it as never happened.")
+        if st.button("Send to TA", key="msg_send"):
+            if req_type == "void_trade" and not selected_trade_id:
+                st.error("Please select a trade (or you have no trades).")
+            else:
+                res = ta_workflow.send_request(conn, account_id, req_type, selected_trade_id, subj, note)
+                if res.get("success"):
+                    st.success(f"Request #{res['request_id']} sent to TA.")
+                    st.rerun()
+                else:
+                    st.error(res.get("error") or "Could not send request.")
+    with tab_my:
+        reqs = ta_workflow.list_requests(conn, student_id=account_id)
+        if not reqs:
+            st.info("No requests/messages yet.")
+        for r in reqs:
+            title = f"#{r['request_id']} [{r['status']}] {r.get('subject') or r['request_type']}"
+            with st.expander(title):
+                st.write(f"**Type:** {r['request_type']} | **Created:** {r['created_at']}")
+                if r.get("trade_id"):
+                    tr = conn.execute("SELECT date, ticker, side, quantity, price, voided FROM trades WHERE trade_id=?",
+                                      (int(r["trade_id"]),)).fetchone()
+                    if tr:
+                        st.write(f"**Trade:** #{r['trade_id']} {tr['date']} {tr['side']} {tr['quantity']} {tr['ticker']} @ {float(tr['price']):,.2f}"
+                                 + (" (voided)" if int(tr["voided"] or 0) else ""))
+                if r.get("ta_note"):
+                    st.write(f"**TA note:** {r['ta_note']}")
+                if r.get("teacher_note"):
+                    st.write(f"**Teacher note ({r['status']}):** {r['teacher_note']}")
+                if r.get("ta_action_note"):
+                    st.write(f"**TA action note:** {r['ta_action_note']}")
+                st.write("**Notes history:**")
+                for msg in ta_workflow.get_messages(conn, r["request_id"]):
+                    st.caption(f"{msg['created_at']} · {msg['sender_id']} ({msg['sender_role']}): {msg['note']}")
+
+# ---------------------------------------------------------------------------
+# TA Inbox
+# ---------------------------------------------------------------------------
+elif page == "TA Inbox":
+    st.subheader("TA Inbox — Student Messages / Correction Requests")
+    st.caption("Review student requests, add notes, forward to the teacher for approval, and void approved trades.")
+    reqs = ta_workflow.list_requests(conn)
+    if not reqs:
+        st.info("No requests yet.")
+    else:
+        status_filter = st.multiselect("Filter by status", ["sent_to_ta", "forwarded", "approved", "rejected", "completed"],
+                                       default=["sent_to_ta", "forwarded", "approved"])
+        shown = [r for r in reqs if r["status"] in status_filter] if status_filter else reqs
+        if not shown:
+            st.info("No requests in selected statuses.")
+        else:
+            labels = {f"#{r['request_id']} | {r['student_id']} | {r['request_type']} | [{r['status']}] | {r.get('subject') or ''}": r for r in shown}
+            sel = st.selectbox("Select request", list(labels.keys()), key="ta_req_sel")
+            r = labels[sel]
+            st.write(f"**Request #{r['request_id']}** — Student: `{r['student_id']}` ({r.get('student_name') or ''}) | "
+                     f"Type: `{r['request_type']}` | Status: `{r['status']}` | Created: {r['created_at']}")
+            st.write(f"**Student note:** {r.get('student_note') or ''}")
+            if r.get("trade_id"):
+                tr = conn.execute("SELECT date, ticker, side, quantity, price, voided FROM trades WHERE trade_id=?",
+                                  (int(r["trade_id"]),)).fetchone()
+                if tr:
+                    st.write(f"**Trade to void:** #{r['trade_id']} — {tr['date']} {tr['side']} {tr['quantity']} {tr['ticker']} @ {float(tr['price']):,.2f}"
+                             + (" (already voided)" if int(tr["voided"] or 0) else ""))
+            st.write("**Notes history:**")
+            for msg in ta_workflow.get_messages(conn, r["request_id"]):
+                st.caption(f"{msg['created_at']} · {msg['sender_id']} ({msg['sender_role']}): {msg['note']}")
+            st.markdown("---")
+            ta_note = st.text_area("TA note", key=f"ta_note_{r['request_id']}")
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                if st.button("Add note", key=f"ta_addnote_{r['request_id']}"):
+                    if not ta_note.strip():
+                        st.error("Please write a note.")
+                    else:
+                        ta_workflow.add_note(conn, r["request_id"], account_id, "ta", ta_note.strip())
+                        st.success("Note added.")
+                        st.rerun()
+            with c2:
+                if r["status"] == "sent_to_ta":
+                    if st.button("Forward to Teacher", key=f"ta_fwd_{r['request_id']}"):
+                        res = ta_workflow.ta_forward(conn, r["request_id"], account_id, ta_note.strip())
+                        if res.get("success"):
+                            st.success("Forwarded to teacher for approval.")
+                            st.rerun()
+                        else:
+                            st.error(res.get("error"))
+            with c3:
+                if r["status"] == "approved" and r["request_type"] == "void_trade":
+                    if st.button("Void Trade (teacher approved)", key=f"ta_void_{r['request_id']}"):
+                        if not ta_note.strip():
+                            st.error("TA action note is required before voiding.")
+                        else:
+                            with st.spinner("Voiding trade and rebuilding student history…"):
+                                res = ta_workflow.ta_complete_void(conn, r["request_id"], account_id, ta_note.strip())
+                            if res.get("success"):
+                                st.success("Trade voided. Student positions/cash/history rebuilt as if the trade never happened.")
+                                st.rerun()
+                            else:
+                                st.error(res.get("error"))
+            if r["status"] == "forwarded":
+                st.info("Waiting for teacher approval.")
+            elif r["status"] == "approved" and r["request_type"] != "void_trade":
+                st.info("Teacher approved this message; no trade operation needed.")
+            elif r["status"] in ("rejected", "completed"):
+                st.caption(f"Final status: {r['status']}")
+
+# ---------------------------------------------------------------------------
+# Teacher Approvals
+# ---------------------------------------------------------------------------
+elif page == "Approvals":
+    st.subheader("Teacher Approvals — Student Requests")
+    st.caption("Review requests forwarded by TAs, write a note, and approve or reject. Only approved void requests can be executed by a TA.")
+    reqs = ta_workflow.list_requests(conn)
+    tab_pending, tab_all, tab_audit = st.tabs(["Pending Approval", "All Requests", "Audit Log"])
+    with tab_pending:
+        pending = [r for r in reqs if r["status"] == "forwarded"]
+        if not pending:
+            st.info("No requests waiting for teacher approval.")
+        else:
+            labels = {f"#{r['request_id']} | {r['student_id']} | {r['request_type']} | {r.get('subject') or ''}": r for r in pending}
+            sel = st.selectbox("Select forwarded request", list(labels.keys()), key="teacher_req_sel")
+            r = labels[sel]
+            st.write(f"**Request #{r['request_id']}** — Student: `{r['student_id']}` | Type: `{r['request_type']}` | TA: `{r.get('ta_id')}`")
+            st.write(f"**Student note:** {r.get('student_note') or ''}")
+            if r.get("ta_note"):
+                st.write(f"**TA note:** {r['ta_note']}")
+            if r.get("trade_id"):
+                tr = conn.execute("SELECT date, ticker, side, quantity, price FROM trades WHERE trade_id=?",
+                                  (int(r["trade_id"]),)).fetchone()
+                if tr:
+                    st.write(f"**Trade:** #{r['trade_id']} — {tr['date']} {tr['side']} {tr['quantity']} {tr['ticker']} @ {float(tr['price']):,.2f}")
+            st.write("**Notes history:**")
+            for msg in ta_workflow.get_messages(conn, r["request_id"]):
+                st.caption(f"{msg['created_at']} · {msg['sender_id']} ({msg['sender_role']}): {msg['note']}")
+            teacher_note = st.text_area("Teacher approval / rejection note", key=f"teacher_note_{r['request_id']}")
+            a1, a2 = st.columns(2)
+            with a1:
+                if st.button("Approve", key=f"teacher_approve_{r['request_id']}"):
+                    if not teacher_note.strip():
+                        st.error("Please write an approval note.")
+                    else:
+                        res = ta_workflow.teacher_review(conn, r["request_id"], account_id, "approve", teacher_note.strip())
+                        if res.get("success"):
+                            st.success("Approved. TA can now execute the void.")
+                            st.rerun()
+                        else:
+                            st.error(res.get("error"))
+            with a2:
+                if st.button("Reject", key=f"teacher_reject_{r['request_id']}"):
+                    if not teacher_note.strip():
+                        st.error("Please write a rejection note.")
+                    else:
+                        res = ta_workflow.teacher_review(conn, r["request_id"], account_id, "reject", teacher_note.strip())
+                        if res.get("success"):
+                            st.success("Rejected.")
+                            st.rerun()
+                        else:
+                            st.error(res.get("error"))
+    with tab_all:
+        if reqs:
+            st.dataframe(pd.DataFrame([{
+                "Request": r["request_id"], "Student": r["student_id"], "Type": r["request_type"],
+                "Trade": r.get("trade_id"), "Subject": r.get("subject"),
+                "Status": r["status"], "TA": r.get("ta_id"), "Teacher": r.get("teacher_id"),
+                "Created": r["created_at"], "Updated": r["updated_at"],
+            } for r in reqs]), use_container_width=True, hide_index=True)
+        else:
+            st.info("No requests.")
+    with tab_audit:
+        try:
+            audit = pd.read_sql_query(
+                "SELECT audit_id, created_at, actor_id, actor_role, action, target_id, details, note "
+                "FROM audit_log ORDER BY audit_id DESC LIMIT 500", conn)
+            if len(audit):
+                st.dataframe(audit, use_container_width=True, hide_index=True)
+            else:
+                st.info("No audit log entries yet.")
+        except Exception as e:
+            st.info(f"No audit log yet ({e}).")
 
 # ---------------------------------------------------------------------------
 # Admin

@@ -49,13 +49,28 @@ def fetch_tbill(start=None):
     df["daily_rf"] = (1.0 + df["yield_pct"] / 100.0) ** (1.0 / config.TRADING_DAYS_PER_YEAR) - 1.0
     df["date"] = df["date"].dt.strftime("%Y-%m-%d")
 
-    conn = db.get_connection()
+    import argparse
+    ap = argparse.ArgumentParser() if __name__ == "__main__" else None
+    local = False
+    if ap is not None:
+        ap.add_argument("--local", action="store_true")
+        args = ap.parse_args()
+        local = args.local
+    conn = db.get_connection(config.DB_PATH if local else None)
     try:
-        rows = [(r["date"], float(r["yield_pct"]), float(r["daily_rf"])) for _, r in df.iterrows()]
-        conn.executemany(
-            "INSERT OR REPLACE INTO tbill_rates (date, yield_pct, daily_rf) VALUES (?,?,?)",
-            rows
-        )
+        rows = [(str(r["date"])[:10], float(r["yield_pct"]), float(r["daily_rf"])) for _, r in df.iterrows()]
+        if getattr(conn, "dialect", "sqlite") == "postgres":
+            from psycopg2.extras import execute_values
+            cur = conn._conn.cursor()
+            execute_values(cur,
+                "INSERT INTO tbill_rates (date, yield_pct, daily_rf) VALUES %s "
+                "ON CONFLICT (date) DO UPDATE SET yield_pct=EXCLUDED.yield_pct, daily_rf=EXCLUDED.daily_rf",
+                rows, page_size=500)
+        else:
+            conn.executemany(
+                "INSERT OR REPLACE INTO tbill_rates (date, yield_pct, daily_rf) VALUES (?,?,?)",
+                rows
+            )
         conn.commit()
         print(f"FRED {config.TBILL_FRED_SERIES}: {len(rows)} rows inserted")
         if rows:
@@ -68,3 +83,4 @@ def fetch_tbill(start=None):
 
 if __name__ == "__main__":
     fetch_tbill()
+

@@ -55,8 +55,12 @@ CREATE TABLE IF NOT EXISTS assets (
 CREATE TABLE IF NOT EXISTS prices (
     ticker      TEXT NOT NULL,
     date        TEXT NOT NULL,
+    open        REAL,
+    high        REAL,
+    low         REAL,
     close       REAL,
     adj_close   REAL,
+    volume      REAL,
     PRIMARY KEY (ticker, date)
 );
 
@@ -96,6 +100,11 @@ CREATE TABLE IF NOT EXISTS trades (
     slippage_bps REAL,
     trading_log TEXT,
     trade_pnl   REAL,
+    realized_attributed REAL,
+    voided      INTEGER NOT NULL DEFAULT 0,
+    voided_at   TEXT,
+    voided_by   TEXT,
+    void_note   TEXT,
     created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -145,6 +154,9 @@ CREATE TABLE IF NOT EXISTS portfolio_daily (
     num_short_positions INTEGER NOT NULL DEFAULT 0,
     margin_call         INTEGER NOT NULL DEFAULT 0,
     forced_cover        INTEGER NOT NULL DEFAULT 0,
+    borrow_cost         REAL DEFAULT 0,
+    margin_interest     REAL DEFAULT 0,
+    financing_cost      REAL DEFAULT 0,
     PRIMARY KEY (account_id, date)
 );
 
@@ -184,7 +196,8 @@ CREATE TABLE IF NOT EXISTS position_lots (
     open_date   TEXT NOT NULL,
     quantity    REAL NOT NULL,
     remaining   REAL NOT NULL,
-    cost_price  REAL NOT NULL
+    cost_price  REAL NOT NULL,
+    trade_id    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS portfolio_daily_class (
@@ -196,7 +209,56 @@ CREATE TABLE IF NOT EXISTS portfolio_daily_class (
     long_mv      REAL,
     short_mv     REAL,
     daily_pnl    REAL,
+    daily_return REAL,
     PRIMARY KEY (account_id, date, asset_class)
+);
+
+CREATE TABLE IF NOT EXISTS daily_costs (
+    account_id   TEXT NOT NULL,
+    date         TEXT NOT NULL,
+    short_mv     REAL,
+    borrow_cost  REAL,
+    margin_used  REAL,
+    margin_interest REAL,
+    financing_cost REAL,
+    PRIMARY KEY (account_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS student_requests (
+    request_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id    TEXT NOT NULL,
+    request_type  TEXT NOT NULL DEFAULT 'message',
+    trade_id      INTEGER,
+    subject       TEXT,
+    student_note  TEXT,
+    status        TEXT NOT NULL DEFAULT 'sent_to_ta',
+    ta_id         TEXT,
+    ta_note       TEXT,
+    teacher_id    TEXT,
+    teacher_note  TEXT,
+    ta_action_note TEXT,
+    created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS request_messages (
+    msg_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id   INTEGER NOT NULL,
+    sender_id    TEXT,
+    sender_role  TEXT,
+    note         TEXT,
+    created_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    audit_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_id     TEXT,
+    actor_role   TEXT,
+    action       TEXT,
+    target_id    TEXT,
+    details      TEXT,
+    note         TEXT,
+    created_at   TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -240,6 +302,9 @@ PG_PK_MAP = {
     "app_settings": ["key"],
     "asset_cache": ["cache_key"],
     "report_files": ["report_id"],
+    "daily_costs": ["account_id", "date"],
+    "student_requests": ["request_id"],
+    "audit_log": ["audit_id"],
 }
 
 
@@ -372,7 +437,16 @@ MIGRATION_COLUMNS = {
                ("benchmark_class", "TEXT")],
     "trades": [("reference_price", "REAL"), ("spread_cost", "REAL"),
                ("impact_cost", "REAL"), ("slippage_bps", "REAL"),
-               ("trading_log", "TEXT"), ("trade_pnl", "REAL")],
+               ("trading_log", "TEXT"), ("trade_pnl", "REAL"),
+               ("realized_attributed", "REAL"),
+               ("voided", "INTEGER NOT NULL DEFAULT 0"), ("voided_at", "TEXT"),
+               ("voided_by", "TEXT"), ("void_note", "TEXT")],
+    "prices": [("open", "REAL"), ("high", "REAL"), ("low", "REAL"), ("volume", "REAL")],
+    "position_lots": [("trade_id", "INTEGER")],
+    "portfolio_daily": [("borrow_cost", "REAL DEFAULT 0"),
+                        ("margin_interest", "REAL DEFAULT 0"),
+                        ("financing_cost", "REAL DEFAULT 0")],
+    "portfolio_daily_class": [("daily_return", "REAL")],
 }
 
 
@@ -408,7 +482,8 @@ def create_schema(conn, drop=False):
     if getattr(conn, "dialect", "sqlite") == "postgres":
         tables = list_tables(conn) if not drop else []
         if drop:
-            for t in ["report_files", "asset_cache", "app_settings", "position_lots",
+            for t in ["audit_log", "request_messages", "student_requests", "daily_costs",
+                      "report_files", "asset_cache", "app_settings", "position_lots",
                       "portfolio_daily_class", "portfolio_daily_holdings", "portfolio_daily",
                       "margin_events", "positions_long", "positions_short", "trades",
                       "order_log", "corporate_actions", "tbill_rates", "prices",
@@ -492,29 +567,39 @@ def _rowdict(row):
 
 
 def bulk_upsert_prices(conn, rows, chunk_size=500):
-    """Fast bulk upsert of price rows [(ticker, date, close, adj_close), ...].
+    """Fast bulk upsert of price rows [(ticker, date, open, high, low, close, adj_close, volume), ...].
 
+    Also accepts legacy 4-tuples (ticker, date, close, adj_close).
     SQLite uses executemany; PostgreSQL uses execute_values (single multi-row INSERT
     per chunk) because psycopg2 executemany does one round-trip per row and is very
     slow over remote Neon connections.
     """
     if not rows:
         return 0
+    norm = []
+    for r in rows:
+        if len(r) == 4:
+            t, d, c, a = r
+            norm.append((t, d, None, None, None, c, a, None))
+        else:
+            norm.append(tuple(r[:8]))
     if getattr(conn, "dialect", "sqlite") == "postgres":
         from psycopg2.extras import execute_values
         cur = conn._conn.cursor()
-        sql = ("INSERT INTO prices (ticker, date, close, adj_close) VALUES %s "
-               "ON CONFLICT (ticker, date) DO UPDATE SET close = EXCLUDED.close, "
-               "adj_close = EXCLUDED.adj_close")
-        for i in range(0, len(rows), chunk_size):
-            execute_values(cur, sql, rows[i:i + chunk_size], page_size=chunk_size)
+        sql = ("INSERT INTO prices (ticker, date, open, high, low, close, adj_close, volume) VALUES %s "
+               "ON CONFLICT (ticker, date) DO UPDATE SET open = EXCLUDED.open, "
+               "high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close, "
+               "adj_close = EXCLUDED.adj_close, volume = EXCLUDED.volume")
+        for i in range(0, len(norm), chunk_size):
+            execute_values(cur, sql, norm[i:i + chunk_size], page_size=chunk_size)
         conn.commit()
-        return len(rows)
+        return len(norm)
     conn.executemany(
-        "INSERT OR REPLACE INTO prices (ticker, date, close, adj_close) VALUES (?,?,?,?)",
-        rows)
+        "INSERT OR REPLACE INTO prices (ticker, date, open, high, low, close, adj_close, volume) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        norm)
     conn.commit()
-    return len(rows)
+    return len(norm)
 
 
 def get_account(conn, account_id):

@@ -165,17 +165,21 @@ def execution_details(asset, base_price, side, quantity):
             "slippage_bps": slippage_bps}
 
 
-def _add_lot(conn, account_id, ticker, side, date, quantity, cost_price):
+def _add_lot(conn, account_id, ticker, side, date, quantity, cost_price, trade_id=None):
     conn.execute(
-        "INSERT INTO position_lots (account_id, ticker, side, open_date, quantity, remaining, cost_price) "
-        "VALUES (?,?,?,?,?,?,?)",
-        (account_id, ticker, side, str(date), float(quantity), float(quantity), float(cost_price)))
+        "INSERT INTO position_lots (account_id, ticker, side, open_date, quantity, remaining, cost_price, trade_id) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (account_id, ticker, side, str(date), float(quantity), float(quantity), float(cost_price), trade_id))
 
 
 def _consume_lots_fifo(conn, account_id, ticker, side, quantity, exit_price):
-    """Consume oldest lots FIFO; return realized P&L or None if no lot records exist."""
+    """Consume oldest lots FIFO; return realized P&L or None if no lot records exist.
+
+    Also attributes realized P&L back to the opening trade (trades.realized_attributed)
+    when position_lots.trade_id is available.
+    """
     rows = conn.execute(
-        "SELECT lot_id, remaining, cost_price FROM position_lots "
+        "SELECT lot_id, remaining, cost_price, trade_id FROM position_lots "
         "WHERE account_id=? AND ticker=? AND side=? AND remaining > 1e-9 "
         "ORDER BY open_date, lot_id",
         (account_id, ticker, side)).fetchall()
@@ -189,9 +193,15 @@ def _consume_lots_fifo(conn, account_id, ticker, side, quantity, exit_price):
         take = min(remaining, float(r["remaining"]))
         entry = float(r["cost_price"])
         if side == "LONG":
-            realized += (float(exit_price) - entry) * take
+            piece = (float(exit_price) - entry) * take
         else:
-            realized += (entry - float(exit_price)) * take
+            piece = (entry - float(exit_price)) * take
+        realized += piece
+        tid = r["trade_id"] if "trade_id" in r.keys() else None
+        if tid is not None:
+            conn.execute(
+                "UPDATE trades SET realized_attributed = COALESCE(realized_attributed, 0) + ? WHERE trade_id=?",
+                (piece, int(tid)))
         new_rem = float(r["remaining"]) - take
         if new_rem <= 1e-9:
             conn.execute("DELETE FROM position_lots WHERE lot_id=?", (int(r["lot_id"]),))
@@ -276,9 +286,9 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
                 "INSERT INTO positions_long (account_id, ticker, quantity, avg_cost) VALUES (?,?,?,?)",
                 (account_id, ticker, quantity, price),
             )
-        _add_lot(conn, account_id, ticker, "LONG", date, quantity, price)
         trade_id = _insert_trade(conn, account_id, date, ticker, "BUY", quantity, price,
                                  amount, fee, None, forced, note, trade_pnl=None, **extra)
+        _add_lot(conn, account_id, ticker, "LONG", date, quantity, price, trade_id=trade_id)
         _accept_log(conn, account_id, date, ticker, side, quantity)
         conn.commit()
         return {"success": True, "trade_id": trade_id, "side": "BUY", "ticker": ticker,
@@ -340,9 +350,9 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
                    VALUES (?,?,?,?,?)""",
                 (account_id, ticker, quantity, price, proceeds),
             )
-        _add_lot(conn, account_id, ticker, "SHORT", date, quantity, price)
         trade_id = _insert_trade(conn, account_id, date, ticker, "SHORT", quantity, price,
                                  amount, fee, None, forced, note, trade_pnl=None, **extra)
+        _add_lot(conn, account_id, ticker, "SHORT", date, quantity, price, trade_id=trade_id)
         _accept_log(conn, account_id, date, ticker, side, quantity)
         conn.commit()
         return {"success": True, "trade_id": trade_id, "side": "SHORT", "ticker": ticker,
@@ -449,6 +459,57 @@ def accrue_tbill(conn, date):
     conn.execute("UPDATE accounts SET cash = cash * (1 + ?) WHERE active=1", (rf,))
     conn.commit()
     return rf
+
+
+def accrue_financing_costs(conn, date):
+    """Accrue daily short-borrow fee and margin/leverage financing cost.
+
+    - Short borrow cost = total short market value * SHORT_BORROW_RATE_ANNUAL / 252
+    - Margin financing cost = max(0, long_mv + short_mv - equity) * MARGIN_FINANCING_RATE_ANNUAL / 252
+    Costs are deducted from accounts.cash and recorded in daily_costs (and copied into
+    portfolio_daily by snapshot_account). Returns list of per-account cost dicts.
+    """
+    date = str(date)
+    results = []
+    accounts = conn.execute(
+        "SELECT account_id, cash FROM accounts WHERE active=1 ORDER BY account_id").fetchall()
+    for arow in accounts:
+        acc_id = arow["account_id"]
+        cash = float(arow["cash"] or 0.0)
+        longs = conn.execute(
+            "SELECT ticker, quantity, avg_cost FROM positions_long WHERE account_id=?", (acc_id,)).fetchall()
+        shorts = conn.execute(
+            "SELECT ticker, quantity, entry_price FROM positions_short WHERE account_id=?", (acc_id,)).fetchall()
+        if not longs and not shorts:
+            continue
+        long_mv = 0.0
+        for r in longs:
+            px = get_latest_close(conn, r["ticker"], date)
+            if px is None:
+                px = float(r["avg_cost"] or 0.0)
+            long_mv += float(r["quantity"]) * px
+        short_mv = 0.0
+        for r in shorts:
+            px = get_latest_close(conn, r["ticker"], date)
+            if px is None:
+                px = float(r["entry_price"] or 0.0)
+            short_mv += float(r["quantity"]) * px
+        equity = cash + long_mv - short_mv
+        borrow_cost = short_mv * float(getattr(config, "SHORT_BORROW_RATE_ANNUAL", 0.0)) / 252.0
+        margin_used = max(0.0, long_mv + short_mv - equity)
+        margin_interest = margin_used * float(getattr(config, "MARGIN_FINANCING_RATE_ANNUAL", 0.0)) / 252.0
+        total = borrow_cost + margin_interest
+        conn.execute(
+            "INSERT OR REPLACE INTO daily_costs (account_id, date, short_mv, borrow_cost, margin_used, margin_interest, financing_cost) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (acc_id, date, short_mv, borrow_cost, margin_used, margin_interest, total))
+        if total > 0:
+            conn.execute("UPDATE accounts SET cash = cash - ? WHERE account_id=?", (total, acc_id))
+        results.append({"account_id": acc_id, "short_mv": short_mv, "borrow_cost": borrow_cost,
+                        "margin_used": margin_used, "margin_interest": margin_interest,
+                        "financing_cost": total})
+    conn.commit()
+    return results
 
 
 # ---------------------------------------------------------------------------
@@ -590,6 +651,12 @@ def snapshot_account(conn, account_id, date, margin_call=0, forced_cover=0):
 
     cash = float(acc["cash"])
     equity = cash + long_mv - short_mv
+    cost_row = conn.execute(
+        "SELECT borrow_cost, margin_interest, financing_cost FROM daily_costs WHERE account_id=? AND date=?",
+        (account_id, date)).fetchone()
+    borrow_cost = float(cost_row["borrow_cost"] or 0.0) if cost_row else 0.0
+    margin_interest = float(cost_row["margin_interest"] or 0.0) if cost_row else 0.0
+    financing_cost = float(cost_row["financing_cost"] or 0.0) if cost_row else 0.0
 
     prev = conn.execute(
         "SELECT equity FROM portfolio_daily WHERE account_id=? AND date<? ORDER BY date DESC LIMIT 1",
@@ -602,11 +669,11 @@ def snapshot_account(conn, account_id, date, margin_call=0, forced_cover=0):
         """INSERT OR REPLACE INTO portfolio_daily
            (account_id, date, cash, risk_free_balance, long_mv, short_mv, short_collateral,
             equity, daily_pnl, total_return, num_assets, num_long_positions, num_short_positions,
-            margin_call, forced_cover)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            margin_call, forced_cover, borrow_cost, margin_interest, financing_cost)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (account_id, date, cash, cash, long_mv, short_mv, short_coll,
          equity, daily_pnl_total, total_return, len(tickers), len(longs), len(shorts),
-         int(margin_call), int(forced_cover)),
+         int(margin_call), int(forced_cover), borrow_cost, margin_interest, financing_cost),
     )
     conn.execute(
         "DELETE FROM portfolio_daily_holdings WHERE account_id=? AND date=?",
@@ -638,16 +705,31 @@ def snapshot_account(conn, account_id, date, margin_call=0, forced_cover=0):
                 rowc["short"] += h["market_value"]
             rowc["pnl"] += float(h.get("daily_pnl") or 0.0)
         class_rows["Cash / T-bill"] = {"signed": cash, "long": 0.0, "short": 0.0, "pnl": None}
+        prev_drow = conn.execute(
+            "SELECT MAX(date) AS d FROM portfolio_daily_class WHERE account_id=? AND date<?",
+            (account_id, date)).fetchone()
+        prev_class_vals = {}
+        if prev_drow and prev_drow["d"]:
+            for pr in conn.execute(
+                "SELECT asset_class, signed_value FROM portfolio_daily_class WHERE account_id=? AND date=?",
+                (account_id, prev_drow["d"])).fetchall():
+                prev_class_vals[str(pr["asset_class"])] = float(pr["signed_value"] or 0.0)
+        rf = get_daily_rf(conn, date)
         conn.execute("DELETE FROM portfolio_daily_class WHERE account_id=? AND date=?",
                      (account_id, date))
         for ac, rowc in class_rows.items():
+            if str(ac) == "Cash / T-bill":
+                c_ret = float(rf) if rf is not None else 0.0
+            else:
+                pv = prev_class_vals.get(str(ac))
+                c_ret = (float(rowc["pnl"]) / abs(pv)) if pv and abs(pv) > 1e-9 else None
             conn.execute(
                 """INSERT OR REPLACE INTO portfolio_daily_class
-                   (account_id, date, asset_class, signed_value, weight, long_mv, short_mv, daily_pnl)
-                   VALUES (?,?,?,?,?,?,?,?)""",
+                   (account_id, date, asset_class, signed_value, weight, long_mv, short_mv, daily_pnl, daily_return)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
                 (account_id, date, ac, rowc["signed"],
                  rowc["signed"] / equity if equity else None,
-                 rowc["long"], rowc["short"], rowc["pnl"]))
+                 rowc["long"], rowc["short"], rowc["pnl"], c_ret))
     except Exception:
         pass
     conn.commit()
@@ -692,6 +774,7 @@ def run_daily_close(conn, date, orders=None, init_benchmarks=True, run_virtual=T
             virtual_res = {"error": f"{type(e).__name__}: {e}"}
 
     rf = accrue_tbill(conn, date)
+    financing_costs = accrue_financing_costs(conn, date)
     margin_events = check_margin_and_force_cover(conn, date)
     forced_accounts = {e["account_id"] for e in margin_events}
 
@@ -714,6 +797,7 @@ def run_daily_close(conn, date, orders=None, init_benchmarks=True, run_virtual=T
         "orders": order_results,
         "virtual_strategies": virtual_res,
         "daily_rf": rf,
+        "financing_costs": financing_costs,
         "margin_events": margin_events,
         "snapshots": snapshots,
     }

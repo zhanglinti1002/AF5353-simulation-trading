@@ -10,6 +10,7 @@ Covers:
 
 from __future__ import annotations
 
+import bisect
 import math
 from datetime import date as _date
 
@@ -116,7 +117,8 @@ def benchmark_equity_for_dates(conn, dates):
 # ---------------------------------------------------------------------------
 def trading_log_quality(conn, account_id):
     rows = conn.execute(
-        "SELECT trading_log, note FROM trades WHERE account_id=?", (account_id,)).fetchall()
+        "SELECT trading_log, note FROM trades WHERE account_id=? AND COALESCE(voided,0)=0",
+        (account_id,)).fetchall()
     if not rows:
         return 0.0
     scores = []
@@ -149,6 +151,8 @@ def account_metrics(conn, account_id):
         "information_ratio": 0.0, "n_trades": 0, "win_rate": 0.0,
         "trading_log_quality": trading_log_quality(conn, account_id),
         "n_days": len(rows), "composite_score": 0.0,
+        "total_borrow_cost": 0.0, "total_margin_interest": 0.0,
+        "total_financing_cost": 0.0,
     }
     if not rows:
         return m
@@ -169,10 +173,25 @@ def account_metrics(conn, account_id):
     ann_ret = (1.0 + total_ret) ** (config.TRADING_DAYS_PER_YEAR / n) - 1.0 if total_ret > -1 else -1.0
     arr = np.array(port_ret, dtype=float)
     barr = np.array(bench_ret, dtype=float)
+    # daily risk-free rate aligned to snapshot dates (T-bill daily_rf, forward-filled)
+    trows = conn.execute("SELECT date, daily_rf FROM tbill_rates ORDER BY date").fetchall()
+    tb_dates = [str(r["date"]) for r in trows]
+    tb_vals = [float(r["daily_rf"]) if r["daily_rf"] is not None else 0.0 for r in trows]
+    rf_list = []
+    for d in dates:
+        idx = bisect.bisect_right(tb_dates, d) - 1
+        rf_list.append(tb_vals[idx] if idx >= 0 else 0.0)
+    rf_arr = np.array(rf_list, dtype=float)
+    ex_p = arr - rf_arr
+    ex_b = barr - rf_arr
     vol = float(np.std(arr, ddof=1) * math.sqrt(config.TRADING_DAYS_PER_YEAR)) if len(arr) > 1 else 0.0
     mean_p = float(np.mean(arr)) if len(arr) else 0.0
     mean_b = float(np.mean(barr)) if len(barr) else 0.0
-    sharpe = (mean_p / np.std(arr, ddof=1) * math.sqrt(config.TRADING_DAYS_PER_YEAR)) if len(arr) > 1 and np.std(arr, ddof=1) > 0 else 0.0
+    mean_ex_p = float(np.mean(ex_p)) if len(ex_p) else 0.0
+    mean_ex_b = float(np.mean(ex_b)) if len(ex_b) else 0.0
+    std_ex = float(np.std(ex_p, ddof=1)) if len(ex_p) > 1 else 0.0
+    # Standard Sharpe ratio on excess returns over T-bill daily_rf
+    sharpe = (mean_ex_p / std_ex * math.sqrt(config.TRADING_DAYS_PER_YEAR)) if len(arr) > 1 and std_ex > 1e-9 else 0.0
     # max drawdown
     peak = init
     max_dd = 0.0
@@ -181,19 +200,18 @@ def account_metrics(conn, account_id):
         if peak > 0:
             max_dd = min(max_dd, e / peak - 1.0)
     max_dd = abs(max_dd)
-    # alpha / beta
+    # CAPM alpha / beta regression on excess returns (r_p - rf on r_b - rf)
     beta = 0.0
     alpha = 0.0
     pval = None
-    if len(arr) > 2 and np.var(barr, ddof=1) > 0:
-        beta = float(np.cov(arr, barr, ddof=1)[0, 1] / np.var(barr, ddof=1))
-        alpha_daily = mean_p - beta * mean_b
+    if len(arr) > 2 and np.var(ex_b, ddof=1) > 1e-12:
+        beta = float(np.cov(ex_p, ex_b, ddof=1)[0, 1] / np.var(ex_b, ddof=1))
+        alpha_daily = mean_ex_p - beta * mean_ex_b
         alpha = alpha_daily * config.TRADING_DAYS_PER_YEAR
         try:
             from scipy import stats
-            x = barr; y = arr
+            x = ex_b; y = ex_p
             res = stats.linregress(x, y)
-            # alpha intercept t-test
             alpha_daily2 = res.intercept
             se_alpha = res.stderr * math.sqrt(np.mean(x ** 2)) if res.stderr else None
             if se_alpha and se_alpha > 0:
@@ -206,9 +224,10 @@ def account_metrics(conn, account_id):
     ir = float(np.mean(diffs) / np.std(diffs, ddof=1) * math.sqrt(config.TRADING_DAYS_PER_YEAR)) if len(diffs) > 1 and np.std(diffs, ddof=1) > 0 else 0.0
     # trades / win rate
     trades = conn.execute(
-        "SELECT realized_pnl FROM trades WHERE account_id=? AND realized_pnl IS NOT NULL",
+        "SELECT realized_pnl FROM trades WHERE account_id=? AND realized_pnl IS NOT NULL AND COALESCE(voided,0)=0",
         (account_id,)).fetchall()
-    n_trades = conn.execute("SELECT COUNT(*) FROM trades WHERE account_id=?", (account_id,)).fetchone()[0]
+    n_trades = conn.execute(
+        "SELECT COUNT(*) FROM trades WHERE account_id=? AND COALESCE(voided,0)=0", (account_id,)).fetchone()[0]
     closed = [float(r["realized_pnl"]) for r in trades]
     win_rate = (sum(1 for x in closed if x > 0) / len(closed)) if closed else 0.0
     bench_total = float(bench_eq[-1]) / init - 1.0 if bench_eq else 0.0
@@ -220,6 +239,18 @@ def account_metrics(conn, account_id):
         "alpha_pvalue": pval, "tracking_error": te, "information_ratio": ir,
         "n_trades": int(n_trades), "win_rate": win_rate,
     })
+    try:
+        crow = conn.execute(
+            "SELECT COALESCE(SUM(borrow_cost),0) b, COALESCE(SUM(margin_interest),0) mi, "
+            "COALESCE(SUM(financing_cost),0) fc FROM portfolio_daily WHERE account_id=?",
+            (account_id,)).fetchone()
+        m["total_borrow_cost"] = float(crow["b"] or 0)
+        m["total_margin_interest"] = float(crow["mi"] or 0)
+        m["total_financing_cost"] = float(crow["fc"] or 0)
+    except Exception:
+        m["total_borrow_cost"] = 0.0
+        m["total_margin_interest"] = 0.0
+        m["total_financing_cost"] = 0.0
     return m
 
 

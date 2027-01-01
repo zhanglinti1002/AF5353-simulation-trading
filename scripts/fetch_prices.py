@@ -58,8 +58,16 @@ def fetch_prices(start=None, end=None, tickers=None):
                     adj = row.get("Adj Close")
                     if pd.isna(adj):
                         adj = row["Close"]
+                    o = row.get("Open")
+                    h = row.get("High")
+                    l = row.get("Low")
+                    v = row.get("Volume")
                     price_rows.append((ticker, dt.strftime("%Y-%m-%d"),
-                                       float(row["Close"]), float(adj)))
+                                       float(o) if pd.notna(o) else float(row["Close"]),
+                                       float(h) if pd.notna(h) else float(row["Close"]),
+                                       float(l) if pd.notna(l) else float(row["Close"]),
+                                       float(row["Close"]), float(adj),
+                                       float(v) if pd.notna(v) else None))
                 db.bulk_upsert_prices(conn, price_rows)
                 total_prices += len(price_rows)
 

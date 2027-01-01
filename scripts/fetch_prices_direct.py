@@ -59,6 +59,10 @@ def fetch_one(conn, ticker, start=None, end=None, timeout=12):
     ind = res.get("indicators") or {}
     quotes = (ind.get("quote") or [{}])[0]
     closes = quotes.get("close") or []
+    opens = quotes.get("open") or []
+    highs = quotes.get("high") or []
+    lows = quotes.get("low") or []
+    vols = quotes.get("volume") or []
     adj_list = ((ind.get("adjclose") or [{}])[0]).get("adjclose") or closes
     rows = []
     for i, t in enumerate(ts):
@@ -66,8 +70,13 @@ def fetch_one(conn, ticker, start=None, end=None, timeout=12):
         if c is None:
             continue
         a = adj_list[i] if i < len(adj_list) and adj_list[i] is not None else c
+        o = opens[i] if i < len(opens) and opens[i] is not None else c
+        h = highs[i] if i < len(highs) and highs[i] is not None else c
+        l = lows[i] if i < len(lows) and lows[i] is not None else c
+        v = vols[i] if i < len(vols) and vols[i] is not None else None
         d = datetime.fromtimestamp(int(t), tz=timezone.utc).strftime("%Y-%m-%d")
-        rows.append((ticker, d, float(c), float(a)))
+        rows.append((ticker, d, float(o), float(h), float(l), float(c), float(a),
+                     float(v) if v is not None else None))
     if not rows:
         raise RuntimeError("no rows")
     db.bulk_upsert_prices(conn, rows)
@@ -105,13 +114,17 @@ def main():
     ap.add_argument("--tickers", nargs="*", default=None)
     ap.add_argument("--timeout", type=int, default=12)
     ap.add_argument("--local", action="store_true", help="explicitly use the local SQLite file data/simulation.db")
+    ap.add_argument("--all", action="store_true", help="refresh all active assets (including OHLCV)")
     args = ap.parse_args()
     conn = db.get_connection(config.DB_PATH if args.local else None)
     try:
         if args.tickers:
             tickers = [t.upper() for t in args.tickers]
+        elif args.all:
+            tickers = [r[0] for r in conn.execute("SELECT ticker FROM assets WHERE active=1 ORDER BY ticker")]
         else:
-            have = {r[0] for r in conn.execute("SELECT DISTINCT ticker FROM prices").fetchall()}
+            have = {r[0] for r in conn.execute(
+                "SELECT ticker FROM prices WHERE open IS NOT NULL GROUP BY ticker").fetchall()}
             allt = [r[0] for r in conn.execute("SELECT ticker FROM assets WHERE active=1 ORDER BY ticker")]
             tickers = [t for t in allt if t not in have]
         print(f"Fetching {len(tickers)} tickers...", flush=True)

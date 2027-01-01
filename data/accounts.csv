@@ -13,3 +13,5 @@ EXP_ML,Machine Learning Expert,exp_ml@placeholder.polyu.hk,virtual_expert,virtua
 EXP_MACRO,Macro Rotation Expert,exp_macro@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,macro_expert,Macro regime rotation expert (procyclical vs defensive sector ETFs),0,,1,,
 EXP_EVENT,Event Study Expert,exp_event@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,event_expert,Event/earnings momentum proxy expert (positive 5d/20d momentum top 5),0,,1,,
 EXP_TS,Time-Series Trading Expert,exp_ts@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,time_series_expert,SMA(50)/LMA(200) crossover expert on IVV,0,,1,,
+TA101,Teaching Assistant 1,ta1.user@placeholder.polyu.hk,ta,ta,100000,manual,"Teaching assistant account: can review student requests, forward to teacher and void approved trades",0,,1,,
+TA102,Teaching Assistant 2,ta2.user@placeholder.polyu.hk,ta,ta,100000,manual,"Teaching assistant account: can review student requests, forward to teacher and void approved trades",0,,1,,

@@ -108,6 +108,15 @@ STRATEGY_EXPERTS = {
 CACHE_FUNDAMENTALS_HOURS = 24
 CACHE_NEWS_MINUTES = 30
 
+# Short selling / margin financing costs (annual rates, accrued daily on trading days)
+SHORT_BORROW_RATE_ANNUAL = 0.02        # 2% p.a. on short market value
+MARGIN_FINANCING_RATE_ANNUAL = 0.05    # 5% p.a. on leveraged/gross exposure above equity
+
+# Historical backfill assumptions
+STUDENT_HISTORY_START = "2025-01-02"
+TEST_STUDENT_HISTORY_START = "2020-01-02"
+BACKFILL_HISTORY_START = "2025-01-02"
+
 
 # Expert universes
 STYLE_ETFS = ["VTV", "VUG", "MTUM", "QUAL", "USMV", "SPLV", "SPHB", "IWM", "IJR", "IJH",

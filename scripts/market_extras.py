@@ -4,10 +4,13 @@ and news feeds (RSS + yfinance), all cached in the `asset_cache` table.
 
 from __future__ import annotations
 
+import hashlib
+import html
 import json
 import math
 import re
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -148,8 +151,21 @@ def asset_indicators(conn, ticker, asof=None, sma=None, lma=None):
     }
 
 
-def price_history(conn, ticker, days=365):
+def price_history(conn, ticker, days=365, ohlc=False):
     limit = int(days)
+    if ohlc:
+        rows = conn.execute(
+            "SELECT date, open, high, low, close, adj_close, volume FROM prices WHERE ticker=? ORDER BY date DESC LIMIT ?",
+            (ticker, limit)).fetchall()
+        if not rows:
+            return pd.DataFrame(columns=["date", "open", "high", "low", "close", "adj_close", "volume"])
+        df = pd.DataFrame([db._rowdict(r) for r in rows]).iloc[::-1].reset_index(drop=True)
+        for c in ("open", "high", "low", "close", "adj_close", "volume"):
+            df[c] = pd.to_numeric(df[c], errors="coerce")
+        # fill missing OHLC from close as a defensive fallback
+        for c in ("open", "high", "low"):
+            df[c] = df[c].fillna(df["close"])
+        return df
     rows = conn.execute(
         "SELECT date, close, adj_close FROM prices WHERE ticker=? ORDER BY date DESC LIMIT ?",
         (ticker, limit)).fetchall()
@@ -183,10 +199,14 @@ def _parse_rss(xml_text, default_source="", limit=30):
         source = (src_el.text.strip() if src_el is not None and src_el.text else default_source)
         pub = g("pubDate") or g("date")
         dt = _parse_ts(pub)
+        desc = g("description")
+        desc = re.sub(r"<[^>]+>", " ", html.unescape(desc))
+        desc = re.sub(r"\s+", " ", desc).strip()
         out.append({
             "title": title, "link": link, "source": source or default_source,
             "published": dt.strftime("%Y-%m-%d %H:%M UTC") if dt else (pub or ""),
             "ts": dt.isoformat() if dt else "",
+            "description": desc[:600],
         })
     return out[:limit]
 
@@ -223,6 +243,169 @@ MARKET_FEEDS = [
     ("MarketWatch", "https://feeds.content.dowjones.io/public/rss/mw_topstories"),
 ]
 
+# ---------------------------------------------------------------------------
+# News summarization / importance highlighting (extractive, free)
+# ---------------------------------------------------------------------------
+HIGH_IMPACT = [
+    "federal reserve", "fed", "interest rate", "rate cut", "rate hike", "inflation",
+    "cpi", "tariff", "trade war", "recession", "gdp", "jobs report", "payrolls",
+    "unemployment", "earnings", "guidance", "oil", "opec", "bond yields",
+    "treasury yields", "default", "debt ceiling", "bank crisis", "war", "sanctions",
+]
+MEDIUM_IMPACT = [
+    "stocks", "equities", "bonds", "gold", "dollar", "euro", "yen", "china",
+    "europe", "asia", "chip", "semiconductor", "artificial intelligence", "ai",
+    "nvidia", "apple", "tesla", "microsoft", "amazon", "google", "meta",
+    "merger", "acquisition", "ipo", "dividend", "buyback", "ecb", "boj",
+    "bank of japan", "jobs", "retail sales", "housing", "consumer", "manufacturing",
+    "pmi", "crypto", "bitcoin", "forecast", "outlook",
+]
+ALL_KEYWORDS = HIGH_IMPACT + MEDIUM_IMPACT
+
+
+def _strip_html(text):
+    s = html.unescape(str(text or ""))
+    s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s, flags=re.I | re.S)
+    s = re.sub(r"<[^>]+>", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _fetch_article_text(url, timeout=4):
+    if not url:
+        return ""
+    try:
+        r = requests.get(url, headers={"User-Agent": UA}, timeout=timeout)
+        if r.status_code != 200:
+            return ""
+        txt = r.text
+        paras = re.findall(r"<p[^>]*>(.*?)</p>", txt, flags=re.I | re.S)
+        clean = []
+        for p in paras:
+            s = _strip_html(p)
+            if len(s) >= 40:
+                clean.append(s)
+            if sum(len(x) for x in clean) > 1800:
+                break
+        return " ".join(clean)[:2400]
+    except Exception:
+        return ""
+
+
+def _kw_in(kw, text_low):
+    return bool(re.search(r"(?<![a-z])" + re.escape(kw.lower()) + r"(?![a-z])", text_low))
+
+
+def _summarize_text(title, raw_text, max_sentences=2):
+    text = _strip_html(raw_text)
+    if len(text) < 60:
+        return "", []
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    sents = [s.strip() for s in parts if 40 <= len(s.strip()) <= 320]
+    if not sents:
+        return text[:220], []
+    low_title = str(title or "").lower()
+    scored = []
+    for i, s in enumerate(sents[:16]):
+        low = s.lower()
+        score = 0.0
+        for kw in HIGH_IMPACT:
+            if _kw_in(kw, low):
+                score += 2.0
+        for kw in MEDIUM_IMPACT:
+            if _kw_in(kw, low):
+                score += 1.0
+        if re.search(r"\d+(\.\d+)?%|\$\d", s):
+            score += 0.5
+        if i < 2:
+            score += 0.6
+        if any(_kw_in(k, low_title) for k in HIGH_IMPACT):
+            score += 0.4
+        score -= max(0, len(s) - 220) / 500.0
+        scored.append((score, i, s))
+    top = sorted(scored, key=lambda x: (-x[0], x[1]))[:max_sentences]
+    top = sorted(top, key=lambda x: x[1])
+    summary = " ".join(x[2] for x in top)
+    if len(summary) > 420:
+        summary = summary[:417].rsplit(" ", 1)[0] + "..."
+    combined = (str(title or "") + " " + summary).lower()
+    highlights = []
+    for kw in ALL_KEYWORDS:
+        if _kw_in(kw, combined) and kw not in highlights:
+            highlights.append(kw)
+    return summary, highlights[:6]
+
+
+def _importance(title, summary, highlights):
+    t = str(title or "").lower()
+    s = str(summary or "").lower()
+    score = 0
+    for kw in HIGH_IMPACT:
+        if _kw_in(kw, t):
+            score += 2
+        elif _kw_in(kw, s):
+            score += 1
+    if len(highlights) >= 3:
+        score += 1
+    if score >= 3:
+        return "High"
+    if score >= 1:
+        return "Medium"
+    return "Low"
+
+
+def _enrich_item(item, fetch_text=True):
+    """Return (summary, highlights, importance) for a news item (no DB access)."""
+    title = item.get("title") or ""
+    desc = item.get("description") or item.get("summary") or ""
+    text = desc
+    if len(_strip_html(text)) < 100 and fetch_text and item.get("link"):
+        art = _fetch_article_text(item.get("link"))
+        if art:
+            text = art
+    summary, highlights = _summarize_text(title, text)
+    if not summary:
+        summary = _strip_html(desc)[:220]
+        combined = (title + " " + summary).lower()
+        highlights = [kw for kw in ALL_KEYWORDS if _kw_in(kw, combined)][:6]
+    imp = _importance(title, summary, highlights)
+    return summary, highlights, imp
+
+
+def _enrich_news_items(conn, items, max_items=12, force=False):
+    test_items = [dict(it) for it in items[:max_items]]
+    # cache lookup
+    need = []
+    for it in test_items:
+        link = it.get("link") or it.get("title") or ""
+        key = "newssum:" + hashlib.sha1(link.encode("utf-8", "ignore")).hexdigest()
+        it["_cache_key"] = key
+        cached = None if force else cache_get(conn, key, 60 * 24)
+        if cached:
+            it["summary"] = cached.get("summary", "")
+            it["highlights"] = cached.get("highlights", [])
+            it["importance"] = cached.get("importance", "Low")
+        else:
+            need.append(it)
+
+    def work(it):
+        return it["_cache_key"], _enrich_item(it)
+
+    if need:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            results = list(ex.map(work, need))
+        for key, (summary, highlights, imp) in results:
+            payload = {"summary": summary, "highlights": highlights, "importance": imp}
+            cache_set(conn, key, payload)
+        for it in need:
+            key = it["_cache_key"]
+            payload = cache_get(conn, key, 60 * 24 * 7) or {}
+            it["summary"] = payload.get("summary", "")
+            it["highlights"] = payload.get("highlights", [])
+            it["importance"] = payload.get("importance", "Low")
+    for it in test_items:
+        it.pop("_cache_key", None)
+    return test_items
+
 
 def get_market_news(conn, limit=12, force=False):
     key = "news:market"
@@ -240,6 +423,7 @@ def get_market_news(conn, limit=12, force=False):
             continue
     items = _clean_news(items, limit=max(limit, 25))
     if items:
+        items = _enrich_news_items(conn, items, max_items=limit, force=force)
         cache_set(conn, key, items)
     else:
         cached = cache_get(conn, key, 60 * 24 * 7)  # stale cache fallback
@@ -270,6 +454,7 @@ def get_asset_news(conn, ticker, limit=12, force=False):
                 prov = content.get("provider") or {}
                 source = prov.get("displayName") if isinstance(prov, dict) else "Yahoo Finance"
                 pub = content.get("pubDate") or content.get("displayTime") or ""
+                desc = content.get("summary") or content.get("description") or ""
             else:
                 title = n.get("title") or ""
                 link = n.get("link") or ""
@@ -277,11 +462,13 @@ def get_asset_news(conn, ticker, limit=12, force=False):
                 pub = n.get("providerPublishTime")
                 if isinstance(pub, (int, float)):
                     pub = datetime.fromtimestamp(pub, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                desc = n.get("summary") or n.get("description") or ""
             dt = _parse_ts(pub)
             if title:
                 items.append({"title": title, "link": link, "source": source,
                               "published": dt.strftime("%Y-%m-%d %H:%M UTC") if dt else str(pub or ""),
-                              "ts": dt.isoformat() if dt else ""})
+                              "ts": dt.isoformat() if dt else "",
+                              "description": _strip_html(desc)[:600]})
     except Exception:
         pass
     # 2) Google News RSS query (English)
@@ -295,6 +482,7 @@ def get_asset_news(conn, ticker, limit=12, force=False):
         pass
     items = _clean_news(items, limit=max(limit, 20))
     if items:
+        items = _enrich_news_items(conn, items, max_items=limit, force=force)
         cache_set(conn, key, items)
     else:
         cached = cache_get(conn, key, 60 * 24 * 7)

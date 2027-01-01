@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 from datetime import datetime
+from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
@@ -25,11 +26,16 @@ import db
 
 try:
     import analytics
+    import export_data
 except Exception:  # pragma: no cover
     from scripts import analytics
+    from scripts import export_data
 
 PAGE_W, PAGE_H = 8.27, 11.69
 LEFT, RIGHT = 0.055, 0.945
+ASSETS_DIR = Path(__file__).resolve().parents[1] / "assets"
+LOGO_PATH = ASSETS_DIR / "polyu_logo.png"
+BG_PATH = ASSETS_DIR / "tradingbackground_small.jpg"
 
 
 def _pct(x, d=2):
@@ -50,9 +56,41 @@ def _num(x, d=2):
     return f"{x:,.{d}f}"
 
 
-def _new_page(title=None, subtitle=None):
+def _add_logo(fig):
+    try:
+        if LOGO_PATH.exists():
+            import matplotlib.image as mpimg
+            logo = mpimg.imread(str(LOGO_PATH))
+            h = logo.shape[0]
+            w = logo.shape[1]
+            width = 0.19
+            height = width * (h / w) * (PAGE_W / PAGE_H)
+            ax_l = fig.add_axes([RIGHT - width, 0.957, width, height])
+            ax_l.imshow(logo)
+            ax_l.axis("off")
+    except Exception:
+        pass
+
+
+def _add_background(fig, alpha=0.10):
+    try:
+        if BG_PATH.exists():
+            import matplotlib.image as mpimg
+            bg = mpimg.imread(str(BG_PATH))
+            ax_bg = fig.add_axes([0, 0, 1, 1], zorder=-10)
+            ax_bg.imshow(bg, aspect="auto", alpha=alpha)
+            ax_bg.axis("off")
+    except Exception:
+        pass
+
+
+def _new_page(title=None, subtitle=None, logo=True, background=False):
     fig = plt.figure(figsize=(PAGE_W, PAGE_H))
     fig.patch.set_facecolor("white")
+    if background:
+        _add_background(fig)
+    if logo:
+        _add_logo(fig)
     y = 0.965
     if title:
         fig.text(LEFT, y, title, fontsize=16, fontweight="bold", color="#1f3864", va="top")
@@ -102,9 +140,9 @@ def _paginate_rows(rows, n):
 
 
 def _page_summary(conn, acc, m, pdf, page_no):
-    fig, y = _new_page("AF5353 Simulation Trading — Student Performance Report",
+    fig, y = _new_page("Student Performance Report",
                        f"{acc.get('display_name')}  ({acc.get('account_id')})   Class: {acc.get('class_id') or 'n/a'}   "
-                       f"Role: {acc.get('role')}")
+                       f"Role: {acc.get('role')}", background=True)
     c1 = f"Composite score: {m.get('composite_score', 0):.1f} / 100      " \
          f"As of: {conn.execute('SELECT MAX(date) d FROM portfolio_daily WHERE account_id=?', (acc['account_id'],)).fetchone()['d'] or 'n/a'}"
     fig.text(LEFT, y - 0.005, c1, fontsize=9.5, color="#1f3864", va="top")
@@ -120,6 +158,7 @@ def _page_summary(conn, acc, m, pdf, page_no):
         ("Ending Equity", _money(m.get("end_equity")), "Initial Cash", _money(m.get("initial_cash"))),
         ("Number of Trades", str(m.get("n_trades", 0)), "Closed-trade Win Rate", _pct(m.get("win_rate"), 1)),
         ("Trading Log Quality", f"{float(m.get('trading_log_quality') or 0):.2f} / 1.00", "Trading Days", str(m.get("n_days", 0))),
+        ("Total Financing Costs", _money(m.get("total_financing_cost")), "Composite Score", f"{float(m.get('composite_score') or 0):.1f}"),
     ]
     headers = ["Metric", "Value", "Metric", "Value"]
     rows = [[a, b, c, d] for a, b, c, d in metrics]
@@ -153,6 +192,58 @@ def _page_summary(conn, acc, m, pdf, page_no):
         ax.grid(alpha=0.25)
         ax.legend(fontsize=8, loc="best")
         ax.tick_params(axis="y", labelsize=7)
+    _footer(fig, page_no, acc["account_id"])
+    pdf.savefig(fig)
+    plt.close(fig)
+    return page_no + 1
+
+
+def _page_charts(conn, acc, pdf, page_no):
+    aw = export_data.average_class_weights(conn, acc["account_id"])
+    pnl = export_data.daily_pnl_frame(conn, acc["account_id"])
+    fig, y = _new_page("Portfolio Charts",
+                       "Average asset-class weighting and daily gain / loss (financing costs included in daily P&L)")
+    palette = ["#1f3864", "#2e75b6", "#8faadc", "#c55a11", "#ed7d31", "#a5a5a5", "#70ad47", "#7030a0", "#bf9000"]
+    if len(aw):
+        ax1 = fig.add_axes([LEFT + 0.01, 0.49, 0.45, 0.37])
+        shares = aw["Share"].values
+        labels = aw["Asset_Class"].values
+        colors = [palette[i % len(palette)] for i in range(len(labels))]
+        def _fmt(pct):
+            return f"{pct:.1f}%" if pct >= 0.04 else ""
+        ax1.pie(shares, labels=None, autopct=_fmt, colors=colors, startangle=90,
+                textprops={"fontsize": 7})
+        ax1.set_title("Average Asset-Class Weighting", fontsize=11, color="#1f3864")
+        ax1.axis("equal")
+        # legend below
+        legend_labels = []
+        for c, s, w in zip(labels, shares, aw["Average_Weight"].values):
+            legend_labels.append(f"{c}: {s*100:.1f}% (avg net {w*100:.1f}%)")
+        fig.legend(legend_labels, loc="upper left", bbox_to_anchor=(LEFT + 0.02, 0.475),
+                   fontsize=7, frameon=False, ncol=2)
+        if aw["Has_Short"].any():
+            fig.text(LEFT + 0.01, 0.40,
+                     "Note: short positions exist; pie shares show average gross exposure (absolute weights).",
+                     fontsize=7, color="#666666")
+    else:
+        fig.text(LEFT, y - 0.02, "No asset-class weight history yet.", fontsize=10, color="#666666", va="top")
+
+    if len(pnl):
+        ax2 = fig.add_axes([LEFT + 0.06, 0.10, 0.86, 0.27])
+        x = np.arange(len(pnl))
+        vals = pnl["Daily_PnL"].astype(float).values
+        colors = ["#2ca02c" if v >= 0 else "#d62728" for v in vals]
+        ax2.bar(x, vals, color=colors, width=0.8)
+        ax2.axhline(0, color="#333333", linewidth=0.7)
+        step = max(1, len(x) // 8)
+        ax2.set_xticks(x[::step])
+        ax2.set_xticklabels([str(d)[:10] for d in pnl["Date"].values[::step]], rotation=30, ha="right", fontsize=6.5)
+        ax2.set_ylabel("Daily P&L ($)", fontsize=8)
+        ax2.set_title("Daily Gain / Loss", fontsize=11, color="#1f3864")
+        ax2.tick_params(axis="y", labelsize=7)
+        ax2.grid(axis="y", alpha=0.25)
+    else:
+        fig.text(LEFT, 0.28, "No daily P&L history yet.", fontsize=10, color="#666666", va="top")
     _footer(fig, page_no, acc["account_id"])
     pdf.savefig(fig)
     plt.close(fig)
@@ -330,34 +421,26 @@ def _page_holdings(conn, acc, pdf, page_no):
 
 
 def _page_trades(conn, acc, pdf, page_no):
-    rows = conn.execute(
-        """SELECT t.date, t.ticker, t.side, t.quantity, t.price, t.reference_price, t.amount,
-                  t.slippage_bps, t.realized_pnl, t.trade_pnl, t.trading_log, t.note
-           FROM trades t WHERE t.account_id=? ORDER BY t.trade_id DESC""",
-        (acc["account_id"],)).fetchall()
-    trades = [db._rowdict(r) for r in rows]
-    headers = ["Date", "Ticker", "Side", "Qty", "Price", "Ref Price", "Slip bps", "Trade P&L", "Realized P&L", "Trading Log"]
+    trades = export_data.trade_pnl_details(conn, acc["account_id"])
+    headers = ["Date", "Ticker", "Side", "Qty", "Price", "Realized P&L", "Unrealized P&L", "Total P&L", "Status", "Trading Log"]
     out = []
     for t in trades:
-        pnl = t.get("trade_pnl")
-        if pnl is None:
-            pnl = t.get("realized_pnl")
         out.append([
-            str(t["date"])[:10], t["ticker"], t["side"], f"{float(t['quantity']):,.0f}",
-            _num(t["price"], 4), _num(t.get("reference_price"), 4),
-            _num(t.get("slippage_bps"), 2), _money(pnl) if pnl is not None else "—",
-            _money(t.get("realized_pnl")) if t.get("realized_pnl") is not None else "—",
-            str(t.get("trading_log") or t.get("note") or "")[:70],
+            str(t["Date"])[:10], t["Ticker"], t["Side"], f"{float(t['Quantity']):,.0f}",
+            _num(t["Execution_Price"], 4),
+            _money(t.get("Realized_PnL")), _money(t.get("Unrealized_PnL")),
+            _money(t.get("Total_PnL")), t.get("P&L_Status", ""),
+            str(t.get("Trading_Log") or "")[:64],
         ])
     if not out:
         out = [["—", "No trades yet", "", "", "", "", "", "", "", ""]]
     pages = _paginate_rows(out, 36)
-    widths = [0.10, 0.07, 0.07, 0.06, 0.08, 0.08, 0.07, 0.10, 0.10, 0.27]
+    widths = [0.09, 0.06, 0.06, 0.05, 0.07, 0.10, 0.11, 0.10, 0.12, 0.24]
     for pi, chunk in enumerate(pages):
         fig, y = _new_page("Trade History, Per-Trade P&L and Trading Logs" + (" (continued)" if pi else ""),
-                           "Prices are execution prices including simulated bid-ask spread and temporary market impact. "
-                           "Trade P&L is FIFO realized P&L for closing trades." if pi == 0 else None)
-        y = _draw_table(fig, y, headers, chunk, widths, font_size=7.0, row_h=0.021)
+                           "Opening trades show Unrealized P&L on remaining FIFO lots (and realized portion once partly closed); "
+                           "closing trades show FIFO Realized P&L." if pi == 0 else None)
+        y = _draw_table(fig, y, headers, chunk, widths, font_size=6.8, row_h=0.021)
         _footer(fig, page_no, acc["account_id"]); pdf.savefig(fig); plt.close(fig)
         page_no += 1
     return page_no
@@ -377,6 +460,7 @@ def generate_report_pdf(conn, account_id):
                                  "Author": "AF5353 Simulation Trading"}) as pdf:
         page_no = 1
         page_no = _page_summary(conn, acc, m, pdf, page_no)
+        page_no = _page_charts(conn, acc, pdf, page_no)
         page_no = _page_attribution(conn, acc, pdf, page_no)
         page_no = _page_holdings(conn, acc, pdf, page_no)
         page_no = _page_class_weights(conn, acc, pdf, page_no)

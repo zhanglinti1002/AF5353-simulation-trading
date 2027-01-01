@@ -99,3 +99,16 @@ python scripts/fetch_prices_direct.py   # fast direct Yahoo chart API fallback
 - Cash and short collateral invested in T-bill (FRED DGS3MO, daily compounding `(1 + y/100)^(1/252) - 1`).
 - Splits auto-adjust positions and FIFO lots; long dividends → cash/T-bill; short dividends debited.
 - FIFO realized P&L for closing trades (SELL/COVER).
+
+## 2027-01-01 feature update
+
+- **Historical backfill**: all students (and admin) start 2025-01-02 with $100,000 in Cash/T-bill earning daily_rf through 2026-12-31, then continue from that balance for live trading. TEST001 starts 2020-01-02 all Cash/T-bill (plus its existing historical test trades). Benchmark and virtual/strategy experts are backfilled 2025-01-02 to 2026-12-31.
+- **OHLCV + candlestick chart**: `prices` now stores open/high/low/volume; Asset Detail shows a plotly candlestick chart with volume, SMA 50 / LMA 200 and 1M–Max range selector.
+- **Charts**: average asset-class weighting pie chart, daily gain/loss bar chart (dashboard, Performance Report and PDF).
+- **Enhanced downloads**: Excel with `Daily_Portfolio`, `Daily_Asset_Class`, `Daily_Class_Wide`, `Trades`, `Latest_Holdings`; individual CSV buttons on Performance Report.
+- **Realized vs unrealized P&L**: FIFO lots carry opening `trade_id`; trades show realized P&L (closing trades and attributed from closed lots) and unrealized P&L on remaining lots; open/partially realized/realized status.
+- **Financing costs**: short borrow fee (2%/yr on short MV) and margin financing cost (5%/yr on leveraged exposure above equity), accrued daily in `accrue_financing_costs`, stored in `daily_costs` and `portfolio_daily`.
+- **TA workflow**: roles `ta` (TA101 / TA102, default password PolyU2026!) and student `Messages` page; status flow Student → TA Inbox (note + forward) → Teacher Approvals (approve/reject with note) → TA voids trade (rebuilt as if never happened via `replay_engine`) with full audit log.
+- **News**: RSS / yfinance news enriched with extractive English summary, keyword highlights and High/Medium/Low importance badge (cached).
+- **Branding**: PolyU logo + trading background image in `assets/` used on login/sidebar and in PDF report.
+- New scripts: `analytics.py`, `export_data.py`, `replay_engine.py`, `backfill_history.py`, `ta_workflow.py`, `fetch_prices_direct.py`, `fetch_missing_prices.py`, `migrate_existing_db.py`, `market_extras.py`, `report_pdf.py`, `drive_upload.py`.
