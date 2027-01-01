@@ -1,6 +1,6 @@
 # AF5353 Simulation Trading
 
-Local workspace for the AF5353 virtual trading platform (students start with US$100,000; daily closing-price trading; short selling with margin rules; T-bill risk-free asset; special benchmark/virtual accounts).
+Local workspace for the AF5353 virtual trading platform (students start with US$100,000; daily closing-price trading; short selling with margin rules; T-bill risk-free asset; special benchmark/virtual expert accounts).
 
 ## Folder structure
 
@@ -11,29 +11,44 @@ AF5353 Simulation Trading/
     docs/
         spec_v1.md          Rules v1 (accounts, trading, margin, T-bill, assets)
     data/
-        assets.csv          Tradable ETF whitelist with allow_long / allow_short flags
-        accounts.csv        Special accounts template (teacher, TAs, experts, AI expert, sample student)
-    scripts/                fetch_prices.py, fetch_tbill.py, trading.py,
-                            virtual_strategies.py, run_daily_automation.py, import_students.py
-    tests/                  test_db.py, test_data.py, test_trading.py, test_step6.py
-    app.py                  Streamlit web app (Step 5)
+        assets.csv          Tradable ETF/stock whitelist (102 assets) with asset_class,
+                            sector, style, spread_bps, liquidity_tier, adv_usd, benchmark metadata
+        accounts.csv        Accounts template (teacher, TAs, strategy experts, AI expert, sample student)
+    scripts/                fetch_prices.py, fetch_prices_direct.py, fetch_tbill.py, trading.py,
+                            virtual_strategies.py, analytics.py, market_extras.py, report_pdf.py,
+                            drive_upload.py, run_daily_automation.py, import_students.py,
+                            migrate_existing_db.py
+    tests/                  test_db.py, test_data.py, test_trading.py, test_step6.py,
+                            test_new_features.py
+    app.py                  Streamlit web app
 ```
 
-## Current status — Steps 1–6 completed
+## Features
 
-- [x] Step 1: rules specification, asset whitelist (51 assets: 47 ETFs + 4 US stocks; 38 shortable), account template
-- [x] Step 2: SQLite database (`data/simulation.db`) + `config.py`, `db.py`, `init_db.py`, tests
-- [x] Step 3: market data: 88,492 price rows (51 tickers, 2020-01-02 to 2026-12-24), 13 splits, 1,320 dividends, 1,744 T-bill rows
-- [x] Step 4: trading engine (`scripts/trading.py`) + tests
-- [x] Step 5: Streamlit UI (`app.py`)
-- [x] Step 6: virtual strategies (`scripts/virtual_strategies.py`), daily automation (`scripts/run_daily_automation.py`), student import (`scripts/import_students.py` + `data/students_template.csv`), tests (`tests/test_step6.py`)
+- **Expanded asset universe**: 98 ETFs + 4 US stocks across US Equity, International Equity, Fixed Income, Commodities, Gold, Real Estate, Cash and Alternatives, each tagged with asset_class / sector / style and simulated liquidity (bid-ask spread bps, ADV).
+- **Trading frictions**: execution price = latest close adjusted for half bid-ask spread plus temporary square-root market impact `min(0.03 * sqrt(order value / ADV), 10%)`. Every student trade requires a trading log (why trade, minimum 10 characters) stored on the trade. Closing trades compute FIFO realized P&L using `position_lots`.
+- **Benchmark**: equal weight 1/7 in each of 7 asset classes — US Equity (IVV), International Equity (IEFA), Fixed Income (AGG), Commodities (DBC), Gold (GLD), Real Estate (IYR), and Cash/T-bill — rebalanced daily to equal weights.
+- **Strategy experts**: virtual accounts run the course strategies daily via the same engine and asset pool (EXP_FACTOR, EXP_STYLE, EXP_ML, EXP_MACRO, EXP_EVENT, EXP_TS), plus legacy virtual accounts (TA benchmarks, AI/Tech, Energy, AI momentum).
+- **Performance analytics** (`scripts/analytics.py`): total return, benchmark return, excess return, annualized return/volatility, Sharpe, max drawdown, alpha/beta with p-value, tracking error, information ratio, win rate, trading-log quality, composite score (return 40%, Sharpe 25%, max drawdown 15%, alpha 10%, trading-log quality 10%).
+- **Brinson attribution** vs the daily-rebalanced 7-class benchmark using net weights (Cash separate): asset allocation, selection, interaction — overall and by asset class.
+- **PDF performance report** (`scripts/report_pdf.py`): metrics, equity curve vs benchmark, attribution, latest holdings, daily asset-class weights, daily gain/loss, trade history with per-trade P&L and logs. Google Drive upload via Google Apps Script Web App (`scripts/drive_upload.py` + `google_apps_script_drive_bridge.txt`): configure `GOOGLE_DRIVE_UPLOAD_URL` / `GOOGLE_DRIVE_UPLOAD_TOKEN` (or `GAS_URL` / `GAS_TOKEN`) as env vars / Streamlit secrets, or store them as `app_settings` keys `drive_upload_url` / `drive_upload_token` in the database. Reports are saved to Drive under `AF5353 Simulation Trading Reports/<Class>/<Account ID>/`. Direct download always works.
+- **Asset detail page**: latest close, simulated bid/ask, SMA(50)/LMA(200), 3M/6M returns, 52-week high/low, price chart, yfinance fundamentals/analyst data cached 24h (SEC EDGAR XBRL fallback for stocks), ETF metadata with manual override, and company/ETF news dropdown.
+- **News panel**: English market headlines on the Dashboard (RSS feeds cached 30 min) and per-asset news via yfinance + Google News RSS.
+- **Class & Group page**: 3 classes; before the group phase group = class; after the admin-set group phase date, students' project groups are shown separately from class performance. Shows average composite performance per class/group and each class's best composite student ID.
+- **Admin Settings**: group phase start date, class/group assignment, asset CSV sync, ETF metadata overrides.
 
 ## Virtual-account strategies
 
-- TA benchmarks: 100% IVV, daily rebalance/reinvest cash into IVV
+- TA benchmarks (TA001/TA002): equal weight 1/7 across 7 asset classes incl. Cash/T-bill, rebalanced daily
+- EXP_FACTOR: top 3 factor ETFs by 120-day momentum (equal weight)
+- EXP_STYLE: top 3 style ETFs by 60-day momentum (equal weight)
+- EXP_ML: top 5 long-allowed assets by 60-day momentum / volatility
+- EXP_MACRO: IVV vs IEF 60-day momentum regime → equal-weight sector ETFs or defensive ETFs
+- EXP_EVENT: event/earnings momentum proxy (top 5 positive 5d & 20d momentum)
+- EXP_TS: IVV SMA(50) vs LMA(200) — hold IVV when SMA > LMA, otherwise cash
 - EXP001 AI/Tech expert: equal-weight IYW, AAPL, TSLA daily
 - EXP002 Energy expert: equal-weight IYE, USO daily
-- AI001 AI expert: 60-day momentum top-5 long-allowed assets equal-weight daily (cash if no positive momentum)
+- AI001 AI expert: 60-day momentum top-5 long-allowed assets equal-weight daily
 
 ## Run the app locally
 
@@ -43,6 +58,14 @@ streamlit run app.py
 ```
 
 Default password for all seeded accounts: `PolyU2026!` (sample student S001, teacher T001).
+
+## Migrate an existing database
+
+```
+python scripts/migrate_existing_db.py
+```
+
+Adds new tables/columns, refreshes assets from `data/assets.csv`, and upserts accounts (keeping existing password hashes/cash).
 
 ## Daily automation
 
@@ -58,10 +81,21 @@ python scripts/run_daily_automation.py --date 2026-12-24
 python scripts/import_students.py data/students_template.csv
 ```
 
+Optional CSV columns `class_id` and `group_id` assign a student's class and project group.
+When the group phase has not started, group performance uses the student's class.
+
+## Fetch prices for new tickers
+
+```
+python scripts/fetch_prices.py
+python scripts/fetch_prices_direct.py   # fast direct Yahoo chart API fallback
+```
+
 ## Key rules summary
 
-- Daily trading at closing price, multiple orders per day, no position/trade limits besides available funds/holdings/margin.
+- Daily trading at closing price adjusted for simulated bid-ask spread + temporary impact; multiple orders per day; every trade requires a trading log.
 - Whitelist only (`data/assets.csv`); short only where `allow_short = 1`.
 - Initial margin 50%, maintenance margin 25%; margin call triggered if cash/risk-free portion insufficient; forced cover at same-day closing price.
 - Cash and short collateral invested in T-bill (FRED DGS3MO, daily compounding `(1 + y/100)^(1/252) - 1`).
-- Splits auto-adjust positions; long dividends → cash/T-bill; short dividends debited.
+- Splits auto-adjust positions and FIFO lots; long dividends → cash/T-bill; short dividends debited.
+- FIFO realized P&L for closing trades (SELL/COVER).

@@ -1,9 +1,15 @@
-account_id,display_name,email,role,account_type,initial_cash,strategy_type,strategy_description,can_trade,benchmark_ticker,active
-T001,Teacher (Instructor),teacher@placeholder.polyu.hk,admin,teacher,100000,manual,"Instructor personal trading account plus admin rights",1,,1
-TA001,TA Benchmark 1,ta1@placeholder.polyu.hk,benchmark,ta_benchmark,100000,sp500_100pct,"100% S&P 500 via IVV buy-and-hold",0,IVV,1
-TA002,TA Benchmark 2,ta2@placeholder.polyu.hk,benchmark,ta_benchmark,100000,sp500_100pct,"100% S&P 500 via IVV buy-and-hold",0,IVV,1
-EXP001,Virtual Industry Expert 1 - AI/Tech,expert1@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,ai_tech_sector,"AI/technology-focused industry expert; daily rebalancing allowed; theme universe (e.g. IYW, technology-related assets)",1,,1
-EXP002,Virtual Industry Expert 2 - Energy,expert2@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,energy_sector,"Energy-focused industry expert; daily rebalancing allowed; theme universe (e.g. IYE, USO, energy-related assets)",1,,1
-AI001,Virtual AI Expert,ai@placeholder.polyu.hk,virtual_ai,virtual_ai,100000,ai_strategy,"AI Expert account managed by AI assistant (Claude); daily rebalancing allowed; AI-driven strategy with trade rationale logged",1,,1
-S001,Sample Student,sample.student@connect.polyu.hk,student,student,100000,manual,"Student trading account",1,,1
-TEST001,Sample Test Student (backdated trading),test001@placeholder.polyu.hk,test_student,test_student,100000,manual,"Test student account: can trade on historical dates for platform testing; hidden from leaderboards",1,,1
+account_id,display_name,email,role,account_type,initial_cash,strategy_type,strategy_description,can_trade,benchmark_ticker,active,class_id,group_id
+T001,Teacher (Instructor),teacher@placeholder.polyu.hk,admin,teacher,100000,manual,Instructor personal trading account plus admin rights,1,,1,,
+TA001,TA Benchmark 1,ta1@placeholder.polyu.hk,benchmark,ta_benchmark,100000,equal_weight_7_classes,"Benchmark portfolio: equal-weight across 7 asset classes (6 risk classes + Cash/T-bill), rebalanced daily",0,IVV,1,,
+TA002,TA Benchmark 2,ta2@placeholder.polyu.hk,benchmark,ta_benchmark,100000,equal_weight_7_classes,"Benchmark portfolio: equal-weight across 7 asset classes (6 risk classes + Cash/T-bill), rebalanced daily",0,IVV,1,,
+EXP001,Virtual Industry Expert 1 - AI/Tech,expert1@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,ai_tech_sector,"AI/technology-focused industry expert; daily rebalancing allowed; theme universe (e.g. IYW, technology-related assets)",1,,1,,
+EXP002,Virtual Industry Expert 2 - Energy,expert2@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,energy_sector,"Energy-focused industry expert; daily rebalancing allowed; theme universe (e.g. IYE, USO, energy-related assets)",1,,1,,
+AI001,Virtual AI Expert,ai@placeholder.polyu.hk,virtual_ai,virtual_ai,100000,ai_strategy,AI Expert account managed by AI assistant (Claude); daily rebalancing allowed; AI-driven strategy with trade rationale logged,1,,1,,
+S001,Sample Student,sample.student@connect.polyu.hk,student,student,100000,manual,Student trading account,1,,1,Class A,Class A
+TEST001,Sample Test Student (backdated trading),test001@placeholder.polyu.hk,test_student,test_student,100000,manual,Test student account: can trade on historical dates for platform testing; hidden from leaderboards,1,,1,,
+EXP_FACTOR,Factor Trading Expert,exp_factor@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,factor_expert,Factor ETF momentum expert (top 3 factor/style ETFs by 120d momentum),0,,1,,
+EXP_STYLE,Style Investing Expert,exp_style@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,style_expert,Style ETF momentum expert (top 3 style ETFs by 60d momentum),0,,1,,
+EXP_ML,Machine Learning Expert,exp_ml@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,ml_expert,Risk-adjusted momentum ML proxy expert (top 5 momentum/volatility assets),0,,1,,
+EXP_MACRO,Macro Rotation Expert,exp_macro@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,macro_expert,Macro regime rotation expert (procyclical vs defensive sector ETFs),0,,1,,
+EXP_EVENT,Event Study Expert,exp_event@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,event_expert,Event/earnings momentum proxy expert (positive 5d/20d momentum top 5),0,,1,,
+EXP_TS,Time-Series Trading Expert,exp_ts@placeholder.polyu.hk,virtual_expert,virtual_expert,100000,time_series_expert,SMA(50)/LMA(200) crossover expert on IVV,0,,1,,

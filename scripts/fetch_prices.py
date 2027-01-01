@@ -39,7 +39,7 @@ def fetch_prices(start=None, end=None, tickers=None):
         for i, ticker in enumerate(tickers, 1):
             try:
                 t = yf.Ticker(ticker)
-                kwargs = dict(auto_adjust=False, actions=True)
+                kwargs = dict(auto_adjust=False, actions=True, timeout=15)
                 if start:
                     kwargs["start"] = str(start)
                 if end:
@@ -60,10 +60,7 @@ def fetch_prices(start=None, end=None, tickers=None):
                         adj = row["Close"]
                     price_rows.append((ticker, dt.strftime("%Y-%m-%d"),
                                        float(row["Close"]), float(adj)))
-                conn.executemany(
-                    "INSERT OR REPLACE INTO prices (ticker, date, close, adj_close) VALUES (?,?,?,?)",
-                    price_rows
-                )
+                db.bulk_upsert_prices(conn, price_rows)
                 total_prices += len(price_rows)
 
                 # corporate actions

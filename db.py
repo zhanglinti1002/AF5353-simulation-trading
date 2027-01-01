@@ -14,7 +14,7 @@ from pathlib import Path
 import config
 
 SCHEMA_SQL = """
-CREATE TABLE accounts (
+CREATE TABLE IF NOT EXISTS accounts (
     account_id          TEXT PRIMARY KEY,
     display_name        TEXT NOT NULL,
     email               TEXT UNIQUE,
@@ -28,10 +28,12 @@ CREATE TABLE accounts (
     strategy_type       TEXT,
     strategy_description TEXT,
     active              INTEGER NOT NULL DEFAULT 1,
+    class_id            TEXT,
+    group_id            TEXT,
     created_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE assets (
+CREATE TABLE IF NOT EXISTS assets (
     ticker           TEXT PRIMARY KEY,
     name             TEXT NOT NULL,
     asset_type       TEXT NOT NULL,
@@ -39,10 +41,18 @@ CREATE TABLE assets (
     country_or_sector TEXT,
     allow_long       INTEGER NOT NULL DEFAULT 1,
     allow_short      INTEGER NOT NULL DEFAULT 0,
-    active           INTEGER NOT NULL DEFAULT 1
+    active           INTEGER NOT NULL DEFAULT 1,
+    asset_class      TEXT,
+    sector           TEXT,
+    style            TEXT,
+    spread_bps       REAL,
+    liquidity_tier   TEXT,
+    adv_usd          REAL,
+    benchmark_included INTEGER NOT NULL DEFAULT 1,
+    benchmark_class  TEXT
 );
 
-CREATE TABLE prices (
+CREATE TABLE IF NOT EXISTS prices (
     ticker      TEXT NOT NULL,
     date        TEXT NOT NULL,
     close       REAL,
@@ -50,7 +60,7 @@ CREATE TABLE prices (
     PRIMARY KEY (ticker, date)
 );
 
-CREATE TABLE corporate_actions (
+CREATE TABLE IF NOT EXISTS corporate_actions (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     ticker       TEXT NOT NULL,
     date         TEXT NOT NULL,
@@ -61,13 +71,13 @@ CREATE TABLE corporate_actions (
     UNIQUE (ticker, date, action_type)
 );
 
-CREATE TABLE tbill_rates (
+CREATE TABLE IF NOT EXISTS tbill_rates (
     date       TEXT PRIMARY KEY,
     yield_pct  REAL NOT NULL,
     daily_rf   REAL NOT NULL
 );
 
-CREATE TABLE trades (
+CREATE TABLE IF NOT EXISTS trades (
     trade_id    INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id  TEXT NOT NULL,
     date        TEXT NOT NULL,
@@ -80,10 +90,16 @@ CREATE TABLE trades (
     realized_pnl REAL,
     forced      INTEGER NOT NULL DEFAULT 0,
     note        TEXT,
+    reference_price REAL,
+    spread_cost REAL,
+    impact_cost REAL,
+    slippage_bps REAL,
+    trading_log TEXT,
+    trade_pnl   REAL,
     created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE positions_long (
+CREATE TABLE IF NOT EXISTS positions_long (
     account_id  TEXT NOT NULL,
     ticker      TEXT NOT NULL,
     quantity    INTEGER NOT NULL,
@@ -91,7 +107,7 @@ CREATE TABLE positions_long (
     PRIMARY KEY (account_id, ticker)
 );
 
-CREATE TABLE positions_short (
+CREATE TABLE IF NOT EXISTS positions_short (
     account_id  TEXT NOT NULL,
     ticker      TEXT NOT NULL,
     quantity    INTEGER NOT NULL,
@@ -100,7 +116,7 @@ CREATE TABLE positions_short (
     PRIMARY KEY (account_id, ticker)
 );
 
-CREATE TABLE margin_events (
+CREATE TABLE IF NOT EXISTS margin_events (
     event_id       INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id     TEXT NOT NULL,
     date           TEXT NOT NULL,
@@ -113,7 +129,7 @@ CREATE TABLE margin_events (
     created_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE portfolio_daily (
+CREATE TABLE IF NOT EXISTS portfolio_daily (
     account_id          TEXT NOT NULL,
     date                TEXT NOT NULL,
     cash                REAL NOT NULL,
@@ -132,7 +148,7 @@ CREATE TABLE portfolio_daily (
     PRIMARY KEY (account_id, date)
 );
 
-CREATE TABLE portfolio_daily_holdings (
+CREATE TABLE IF NOT EXISTS portfolio_daily_holdings (
     account_id          TEXT NOT NULL,
     date                TEXT NOT NULL,
     ticker              TEXT NOT NULL,
@@ -148,7 +164,7 @@ CREATE TABLE portfolio_daily_holdings (
     PRIMARY KEY (account_id, date, ticker, side)
 );
 
-CREATE TABLE order_log (
+CREATE TABLE IF NOT EXISTS order_log (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     account_id    TEXT NOT NULL,
     date          TEXT NOT NULL,
@@ -158,6 +174,50 @@ CREATE TABLE order_log (
     status        TEXT NOT NULL,
     reject_reason TEXT,
     created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS position_lots (
+    lot_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id  TEXT NOT NULL,
+    ticker      TEXT NOT NULL,
+    side        TEXT NOT NULL CHECK (side IN ('LONG','SHORT')),
+    open_date   TEXT NOT NULL,
+    quantity    REAL NOT NULL,
+    remaining   REAL NOT NULL,
+    cost_price  REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS portfolio_daily_class (
+    account_id   TEXT NOT NULL,
+    date         TEXT NOT NULL,
+    asset_class  TEXT NOT NULL,
+    signed_value REAL,
+    weight       REAL,
+    long_mv      REAL,
+    short_mv     REAL,
+    daily_pnl    REAL,
+    PRIMARY KEY (account_id, date, asset_class)
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS asset_cache (
+    cache_key   TEXT PRIMARY KEY,
+    payload_json TEXT,
+    updated_at  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS report_files (
+    report_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id   TEXT,
+    report_type  TEXT,
+    generated_at TEXT,
+    file_id      TEXT,
+    file_url     TEXT,
+    note         TEXT
 );
 """
 
@@ -176,6 +236,10 @@ PG_PK_MAP = {
     "positions_short": ["account_id", "ticker"],
     "accounts": ["account_id"],
     "assets": ["ticker"],
+    "portfolio_daily_class": ["account_id", "date", "asset_class"],
+    "app_settings": ["key"],
+    "asset_cache": ["cache_key"],
+    "report_files": ["report_id"],
 }
 
 
@@ -300,13 +364,55 @@ def get_connection(db_path=None):
     return conn
 
 
+MIGRATION_COLUMNS = {
+    "accounts": [("class_id", "TEXT"), ("group_id", "TEXT")],
+    "assets": [("asset_class", "TEXT"), ("sector", "TEXT"), ("style", "TEXT"),
+               ("spread_bps", "REAL"), ("liquidity_tier", "TEXT"), ("adv_usd", "REAL"),
+               ("benchmark_included", "INTEGER NOT NULL DEFAULT 1"),
+               ("benchmark_class", "TEXT")],
+    "trades": [("reference_price", "REAL"), ("spread_cost", "REAL"),
+               ("impact_cost", "REAL"), ("slippage_bps", "REAL"),
+               ("trading_log", "TEXT"), ("trade_pnl", "REAL")],
+}
+
+
+def _table_columns(conn, table):
+    if getattr(conn, "dialect", "sqlite") == "postgres":
+        rows = conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = ?",
+            (table,)).fetchall()
+        return {r[0] for r in rows}
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {r[1] for r in rows}
+
+
+def _ensure_columns(conn):
+    is_pg = getattr(conn, "dialect", "sqlite") == "postgres"
+    for table, cols in MIGRATION_COLUMNS.items():
+        try:
+            existing = _table_columns(conn, table)
+        except Exception:
+            existing = set()
+        if not existing:
+            continue
+        for col, defn in cols:
+            if col not in existing:
+                if is_pg:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {defn}")
+                else:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {defn}")
+    conn.commit()
+
+
 def create_schema(conn, drop=False):
     if getattr(conn, "dialect", "sqlite") == "postgres":
         tables = list_tables(conn) if not drop else []
         if drop:
-            for t in ["portfolio_daily_holdings", "portfolio_daily", "margin_events",
-                      "positions_long", "positions_short", "trades", "order_log",
-                      "corporate_actions", "tbill_rates", "prices", "assets", "accounts"]:
+            for t in ["report_files", "asset_cache", "app_settings", "position_lots",
+                      "portfolio_daily_class", "portfolio_daily_holdings", "portfolio_daily",
+                      "margin_events", "positions_long", "positions_short", "trades",
+                      "order_log", "corporate_actions", "tbill_rates", "prices",
+                      "assets", "accounts"]:
                 try:
                     conn.execute(f"DROP TABLE IF EXISTS {t} CASCADE")
                 except Exception:
@@ -325,6 +431,90 @@ def create_schema(conn, drop=False):
     else:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
+    _ensure_columns(conn)
+
+
+def get_setting(conn, key, default=None):
+    try:
+        row = conn.execute("SELECT value FROM app_settings WHERE key=?", (str(key),)).fetchone()
+        return row["value"] if row is not None else default
+    except Exception:
+        return default
+
+
+def set_setting(conn, key, value):
+    conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)",
+                 (str(key), None if value is None else str(value)))
+    conn.commit()
+    return True
+
+
+def sync_assets_from_csv(conn, csv_path=None):
+    """Upsert/refresh asset master table from assets.csv (new columns included)."""
+    import pandas as pd
+    path = Path(csv_path or config.ASSETS_CSV)
+    df = pd.read_csv(path)
+    n = 0
+    for _, r in df.iterrows():
+        def _val(col, default=None):
+            if col not in r or pd.isna(r[col]):
+                return default
+            return r[col]
+        ticker = str(r["ticker"]).strip().upper()
+        conn.execute(
+            """INSERT OR REPLACE INTO assets
+               (ticker, name, asset_type, category, country_or_sector, allow_long, allow_short,
+                active, asset_class, sector, style, spread_bps, liquidity_tier, adv_usd,
+                benchmark_included, benchmark_class)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (ticker, r.get("name", ticker), r.get("asset_type", "ETF"),
+             _val("category", ""), _val("country_or_sector", ""),
+             int(_val("allow_long", 1)), int(_val("allow_short", 0)), 1,
+             _val("asset_class"), _val("sector"), _val("style"),
+             _val("spread_bps"), _val("liquidity_tier"), _val("adv_usd"),
+             int(_val("benchmark_included", 1)), _val("benchmark_class")))
+        n += 1
+    conn.commit()
+    return n
+
+
+def _rowdict(row):
+    """Convert a sqlite3.Row / psycopg2 DictRow / mapping to a plain dict."""
+    if row is None:
+        return None
+    if isinstance(row, dict):
+        return row
+    try:
+        return dict(row)
+    except Exception:
+        keys = row.keys()
+        return {k: row[k] for k in keys}
+
+
+def bulk_upsert_prices(conn, rows, chunk_size=500):
+    """Fast bulk upsert of price rows [(ticker, date, close, adj_close), ...].
+
+    SQLite uses executemany; PostgreSQL uses execute_values (single multi-row INSERT
+    per chunk) because psycopg2 executemany does one round-trip per row and is very
+    slow over remote Neon connections.
+    """
+    if not rows:
+        return 0
+    if getattr(conn, "dialect", "sqlite") == "postgres":
+        from psycopg2.extras import execute_values
+        cur = conn._conn.cursor()
+        sql = ("INSERT INTO prices (ticker, date, close, adj_close) VALUES %s "
+               "ON CONFLICT (ticker, date) DO UPDATE SET close = EXCLUDED.close, "
+               "adj_close = EXCLUDED.adj_close")
+        for i in range(0, len(rows), chunk_size):
+            execute_values(cur, sql, rows[i:i + chunk_size], page_size=chunk_size)
+        conn.commit()
+        return len(rows)
+    conn.executemany(
+        "INSERT OR REPLACE INTO prices (ticker, date, close, adj_close) VALUES (?,?,?,?)",
+        rows)
+    conn.commit()
+    return len(rows)
 
 
 def get_account(conn, account_id):

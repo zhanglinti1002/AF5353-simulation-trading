@@ -8,6 +8,7 @@ Implements:
   - daily portfolio snapshots (portfolio_daily + portfolio_daily_holdings)
 """
 
+import math
 import sqlite3
 from collections import defaultdict
 
@@ -86,13 +87,18 @@ def _accept_log(conn, account_id, date, ticker, side, quantity):
 
 
 def _insert_trade(conn, account_id, date, ticker, side, quantity, price, amount,
-                  fee=0.0, realized_pnl=None, forced=0, note=None):
+                  fee=0.0, realized_pnl=None, forced=0, note=None,
+                  reference_price=None, spread_cost=None, impact_cost=None,
+                  slippage_bps=None, trading_log=None, trade_pnl=None):
     sql = """INSERT INTO trades
              (account_id, date, ticker, side, quantity, price, amount, fee,
-              realized_pnl, forced, note)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?)"""
+              realized_pnl, forced, note, reference_price, spread_cost, impact_cost,
+              slippage_bps, trading_log, trade_pnl)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
     params = (account_id, str(date), ticker, side, int(quantity), float(price),
-              float(amount), float(fee), realized_pnl, int(forced), note)
+              float(amount), float(fee), realized_pnl, int(forced), note,
+              reference_price, spread_cost, impact_cost, slippage_bps,
+              trading_log, trade_pnl)
     if getattr(conn, "dialect", "sqlite") == "postgres":
         row = conn.execute(sql + " RETURNING trade_id", params).fetchone()
         return row["trade_id"] if row else None
@@ -137,11 +143,72 @@ def _short_smv(conn, account_id, date):
 
 
 # ---------------------------------------------------------------------------
+# Trading frictions & FIFO lots
+# ---------------------------------------------------------------------------
+def execution_details(asset, base_price, side, quantity):
+    """Return dict with execution price, spread/impact costs and slippage."""
+    spread_bps = float(asset.get("spread_bps") or 0.0) if asset else 0.0
+    adv = asset.get("adv_usd") if asset else None
+    half_spread = max(0.0, spread_bps) / 20000.0
+    order_value = float(base_price) * int(quantity)
+    impact = 0.0
+    if adv and float(adv) > 0 and order_value > 0:
+        impact = min(config.IMPACT_COEF * math.sqrt(order_value / float(adv)),
+                     config.MAX_IMPACT_PCT)
+    sign = 1.0 if str(side).upper() in ("BUY", "COVER") else -1.0
+    exec_price = float(base_price) * (1.0 + sign * (half_spread + impact))
+    spread_cost = float(base_price) * half_spread * int(quantity)
+    impact_cost = float(base_price) * impact * int(quantity)
+    slippage_bps = abs(exec_price / float(base_price) - 1.0) * 10000.0 if base_price else 0.0
+    return {"price": exec_price, "reference_price": float(base_price),
+            "spread_cost": spread_cost, "impact_cost": impact_cost,
+            "slippage_bps": slippage_bps}
+
+
+def _add_lot(conn, account_id, ticker, side, date, quantity, cost_price):
+    conn.execute(
+        "INSERT INTO position_lots (account_id, ticker, side, open_date, quantity, remaining, cost_price) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (account_id, ticker, side, str(date), float(quantity), float(quantity), float(cost_price)))
+
+
+def _consume_lots_fifo(conn, account_id, ticker, side, quantity, exit_price):
+    """Consume oldest lots FIFO; return realized P&L or None if no lot records exist."""
+    rows = conn.execute(
+        "SELECT lot_id, remaining, cost_price FROM position_lots "
+        "WHERE account_id=? AND ticker=? AND side=? AND remaining > 1e-9 "
+        "ORDER BY open_date, lot_id",
+        (account_id, ticker, side)).fetchall()
+    if not rows:
+        return None
+    remaining = float(quantity)
+    realized = 0.0
+    for r in rows:
+        if remaining <= 0:
+            break
+        take = min(remaining, float(r["remaining"]))
+        entry = float(r["cost_price"])
+        if side == "LONG":
+            realized += (float(exit_price) - entry) * take
+        else:
+            realized += (entry - float(exit_price)) * take
+        new_rem = float(r["remaining"]) - take
+        if new_rem <= 1e-9:
+            conn.execute("DELETE FROM position_lots WHERE lot_id=?", (int(r["lot_id"]),))
+        else:
+            conn.execute("UPDATE position_lots SET remaining=? WHERE lot_id=?",
+                         (new_rem, int(r["lot_id"])))
+        remaining -= take
+    return realized
+
+
+# ---------------------------------------------------------------------------
 # Order execution
 # ---------------------------------------------------------------------------
 def execute_order(conn, account_id, ticker, side, quantity, date,
-                  fee=0.0, forced=0, note=None):
-    """Execute one order at the closing price on `date`.
+                  fee=0.0, forced=0, note=None, trading_log=None,
+                  require_log=False):
+    """Execute one order at the closing price on `date` adjusted by spread + temporary impact.
 
     Returns dict: {success: bool, trade_id / reject_reason, ...}
     """
@@ -155,6 +222,11 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
         return _reject(conn, account_id, date, ticker, side, quantity, "invalid quantity")
     if side not in VALID_SIDES:
         return _reject(conn, account_id, date, ticker, side, quantity, "invalid side")
+    log_text = trading_log if trading_log is not None else note
+    if require_log:
+        if not log_text or len(str(log_text).strip()) < int(getattr(config, "TRADING_LOG_MIN_CHARS", 10)):
+            return _reject(conn, account_id, date, ticker, side, quantity,
+                           f"trading log required (at least {getattr(config, 'TRADING_LOG_MIN_CHARS', 10)} characters: why are you trading?)")
 
     acc = _account(conn, account_id)
     if acc is None or acc["active"] != 1:
@@ -171,6 +243,16 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
         if price is None:
             return _reject(conn, account_id, date, ticker, side, quantity, "no closing price")
     fee = float(fee or 0.0)
+    ref_price = price
+    details = execution_details(asset, price, side, quantity)
+    price = details["price"]
+    extra = {
+        "reference_price": details["reference_price"],
+        "spread_cost": details["spread_cost"],
+        "impact_cost": details["impact_cost"],
+        "slippage_bps": details["slippage_bps"],
+        "trading_log": log_text,
+    }
 
     # ---------------- BUY ----------------
     if side == "BUY":
@@ -194,12 +276,13 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
                 "INSERT INTO positions_long (account_id, ticker, quantity, avg_cost) VALUES (?,?,?,?)",
                 (account_id, ticker, quantity, price),
             )
+        _add_lot(conn, account_id, ticker, "LONG", date, quantity, price)
         trade_id = _insert_trade(conn, account_id, date, ticker, "BUY", quantity, price,
-                                 amount, fee, None, forced, note)
+                                 amount, fee, None, forced, note, trade_pnl=None, **extra)
         _accept_log(conn, account_id, date, ticker, side, quantity)
         conn.commit()
         return {"success": True, "trade_id": trade_id, "side": "BUY", "ticker": ticker,
-                "quantity": quantity, "price": price, "amount": amount}
+                "quantity": quantity, "price": price, "amount": amount, **extra}
 
     # ---------------- SELL ----------------
     if side == "SELL":
@@ -208,7 +291,8 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
             return _reject(conn, account_id, date, ticker, side, quantity, "insufficient holdings")
         amount = price * quantity
         proceeds = amount - fee
-        realized = (price - pos["avg_cost"]) * quantity
+        fifo = _consume_lots_fifo(conn, account_id, ticker, "LONG", quantity, price)
+        realized = fifo if fifo is not None else (price - pos["avg_cost"]) * quantity
         conn.execute("UPDATE accounts SET cash = cash + ? WHERE account_id=?", (proceeds, account_id))
         remain = pos["quantity"] - quantity
         if remain <= 0:
@@ -219,11 +303,11 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
                 (remain, account_id, ticker),
             )
         trade_id = _insert_trade(conn, account_id, date, ticker, "SELL", quantity, price,
-                                 amount, fee, realized, forced, note)
+                                 amount, fee, realized, forced, note, trade_pnl=realized, **extra)
         _accept_log(conn, account_id, date, ticker, side, quantity)
         conn.commit()
         return {"success": True, "trade_id": trade_id, "side": "SELL", "ticker": ticker,
-                "quantity": quantity, "price": price, "amount": amount, "realized_pnl": realized}
+                "quantity": quantity, "price": price, "amount": amount, "realized_pnl": realized, **extra}
 
     # ---------------- SHORT ----------------
     if side == "SHORT":
@@ -256,12 +340,13 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
                    VALUES (?,?,?,?,?)""",
                 (account_id, ticker, quantity, price, proceeds),
             )
+        _add_lot(conn, account_id, ticker, "SHORT", date, quantity, price)
         trade_id = _insert_trade(conn, account_id, date, ticker, "SHORT", quantity, price,
-                                 amount, fee, None, forced, note)
+                                 amount, fee, None, forced, note, trade_pnl=None, **extra)
         _accept_log(conn, account_id, date, ticker, side, quantity)
         conn.commit()
         return {"success": True, "trade_id": trade_id, "side": "SHORT", "ticker": ticker,
-                "quantity": quantity, "price": price, "amount": amount}
+                "quantity": quantity, "price": price, "amount": amount, **extra}
 
     # ---------------- COVER ----------------
     if side == "COVER":
@@ -273,7 +358,8 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
         if not forced and acc["cash"] + 1e-9 < cost:
             return _reject(conn, account_id, date, ticker, side, quantity,
                            "insufficient cash to cover short")
-        realized = (pos["entry_price"] - price) * quantity
+        fifo = _consume_lots_fifo(conn, account_id, ticker, "SHORT", quantity, price)
+        realized = fifo if fifo is not None else (pos["entry_price"] - price) * quantity
         conn.execute("UPDATE accounts SET cash = cash - ? WHERE account_id=?", (cost, account_id))
         remain = pos["quantity"] - quantity
         if remain <= 0:
@@ -285,11 +371,11 @@ def execute_order(conn, account_id, ticker, side, quantity, date,
                 (remain, coll_remain, account_id, ticker),
             )
         trade_id = _insert_trade(conn, account_id, date, ticker, "COVER", quantity, price,
-                                 amount, fee, realized, forced, note)
+                                 amount, fee, realized, forced, note, trade_pnl=realized, **extra)
         _accept_log(conn, account_id, date, ticker, side, quantity)
         conn.commit()
         return {"success": True, "trade_id": trade_id, "side": "COVER", "ticker": ticker,
-                "quantity": quantity, "price": price, "amount": amount, "realized_pnl": realized}
+                "quantity": quantity, "price": price, "amount": amount, "realized_pnl": realized, **extra}
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +409,12 @@ def process_corporate_actions(conn, date):
                         "UPDATE positions_short SET quantity=?, entry_price=? WHERE account_id=? AND ticker=?",
                         (r["quantity"] * ratio, r["entry_price"] / ratio, r["account_id"], ticker),
                     )
+                try:
+                    conn.execute(
+                        "UPDATE position_lots SET quantity=quantity*?, remaining=remaining*?, cost_price=cost_price/? WHERE ticker=?",
+                        (ratio, ratio, ratio, ticker))
+                except Exception:
+                    pass
             conn.execute("UPDATE corporate_actions SET processed=1 WHERE id=?", (a["id"],))
             processed.append(a)
         elif a["action_type"] == "dividend":
@@ -364,12 +456,15 @@ def accrue_tbill(conn, date):
 # ---------------------------------------------------------------------------
 def initialize_benchmarks(conn, date):
     rows = conn.execute(
-        "SELECT account_id, benchmark_ticker, cash FROM accounts WHERE role='benchmark' AND active=1"
+        "SELECT account_id, benchmark_ticker, cash, strategy_type FROM accounts WHERE role='benchmark' AND active=1"
     ).fetchall()
     results = []
     for r in rows:
         acc_id = r["account_id"]
         ticker = r["benchmark_ticker"]
+        if r["strategy_type"] == "equal_weight_7_classes":
+            # multi-asset benchmark is initialised by virtual_strategies.rebalance_to_weights
+            continue
         if not ticker:
             continue
         n_trades = conn.execute("SELECT COUNT(*) FROM trades WHERE account_id=?", (acc_id,)).fetchone()[0]
@@ -528,6 +623,33 @@ def snapshot_account(conn, account_id, date, margin_call=0, forced_cover=0):
              h["market_value"], weight, h["avg_cost"], h["unrealized_pnl"],
              h["unrealized_pnl_pct"], h["daily_pnl"]),
         )
+    # ---- asset-class exposure snapshot (cash as its own asset class) ----
+    try:
+        asset_classes = {r["ticker"]: (r["asset_class"] or "Other")
+                         for r in conn.execute("SELECT ticker, asset_class FROM assets").fetchall()}
+        class_rows = {}
+        for h in holdings:
+            ac = asset_classes.get(h["ticker"], "Other")
+            rowc = class_rows.setdefault(ac, {"signed": 0.0, "long": 0.0, "short": 0.0, "pnl": 0.0})
+            rowc["signed"] += h["signed_value"]
+            if h["side"] == "LONG":
+                rowc["long"] += h["market_value"]
+            else:
+                rowc["short"] += h["market_value"]
+            rowc["pnl"] += float(h.get("daily_pnl") or 0.0)
+        class_rows["Cash / T-bill"] = {"signed": cash, "long": 0.0, "short": 0.0, "pnl": None}
+        conn.execute("DELETE FROM portfolio_daily_class WHERE account_id=? AND date=?",
+                     (account_id, date))
+        for ac, rowc in class_rows.items():
+            conn.execute(
+                """INSERT OR REPLACE INTO portfolio_daily_class
+                   (account_id, date, asset_class, signed_value, weight, long_mv, short_mv, daily_pnl)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (account_id, date, ac, rowc["signed"],
+                 rowc["signed"] / equity if equity else None,
+                 rowc["long"], rowc["short"], rowc["pnl"]))
+    except Exception:
+        pass
     conn.commit()
     return {"account_id": account_id, "date": date, "cash": cash, "long_mv": long_mv,
             "short_mv": short_mv, "equity": equity, "num_assets": len(tickers),

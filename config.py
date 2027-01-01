@@ -42,3 +42,77 @@ EXPERT_UNIVERSES = {
 }
 AI_MOMENTUM_LOOKBACK = 60             # trading days for AI Expert momentum
 AI_TOP_N = 5                          # hold top N positive-momentum assets, equal weight
+
+
+# ---------------------------------------------------------------------------
+# Trading frictions (spread + temporary price impact)
+# ---------------------------------------------------------------------------
+IMPACT_COEF = 0.03                 # square-root temporary impact coefficient
+MAX_IMPACT_PCT = 0.10              # cap impact at 10% of price
+DEFAULT_SPREAD_BPS = 10.0
+DEFAULT_ADV_USD = 50_000_000.0
+TRADING_LOG_MIN_CHARS = 10         # minimum short trading log length
+
+# ---------------------------------------------------------------------------
+# Benchmark portfolio: 7 asset classes equal weight (includes Cash/T-bill)
+# ---------------------------------------------------------------------------
+BENCHMARK_CLASSES = [
+    "US Equity", "International Equity", "Fixed Income",
+    "Commodities", "Gold", "Real Estate", "Cash",
+]
+BENCHMARK_WEIGHT_EACH = 1.0 / len(BENCHMARK_CLASSES)
+# Representative ETF(s) per risk asset class for benchmark class returns.
+BENCHMARK_REPRESENTATIVES = {
+    "US Equity": ["IVV"],
+    "International Equity": ["IEFA"],
+    "Fixed Income": ["AGG"],
+    "Commodities": ["DBC"],
+    "Gold": ["GLD"],
+    "Real Estate": ["IYR"],
+}
+BENCHMARK_REBALANCE_DAILY = True
+
+# ---------------------------------------------------------------------------
+# Asset detail indicators
+# ---------------------------------------------------------------------------
+SMA_DEFAULT = 50
+LMA_DEFAULT = 200
+RETURN_3M_DAYS = 63
+RETURN_6M_DAYS = 126
+HIGH_52W_DAYS = 252
+
+# ---------------------------------------------------------------------------
+# Class / group phase
+# ---------------------------------------------------------------------------
+CLASS_NAMES = ["Class A", "Class B", "Class C"]
+DEFAULT_GROUP_PHASE_START_DATE = None   # None = not started; set a YYYY-MM-DD date
+COMPOSITE_WEIGHTS = {
+    "total_return": 0.40,
+    "sharpe": 0.25,
+    "max_drawdown": 0.15,
+    "alpha": 0.10,
+    "trading_log_quality": 0.10,
+}
+
+# Strategy expert accounts (virtual trading)
+STRATEGY_EXPERTS = {
+    "EXP_FACTOR": {"name": "Factor Trading Expert", "strategy_type": "factor_expert"},
+    "EXP_STYLE": {"name": "Style Investing Expert", "strategy_type": "style_expert"},
+    "EXP_ML": {"name": "Machine Learning Expert", "strategy_type": "ml_expert"},
+    "EXP_MACRO": {"name": "Macro Rotation Expert", "strategy_type": "macro_expert"},
+    "EXP_EVENT": {"name": "Event Study Expert", "strategy_type": "event_expert"},
+    "EXP_TS": {"name": "Time-Series Trading Expert", "strategy_type": "time_series_expert"},
+}
+
+# Fundamentals / news cache (hours)
+CACHE_FUNDAMENTALS_HOURS = 24
+CACHE_NEWS_MINUTES = 30
+
+
+# Expert universes
+STYLE_ETFS = ["VTV", "VUG", "MTUM", "QUAL", "USMV", "SPLV", "SPHB", "IWM", "IJR", "IJH",
+              "SCHD", "VYM", "LRGF", "GSLC", "SPY", "VV"]
+FACTOR_ETFS = ["VTV", "VUG", "MTUM", "QUAL", "USMV", "SPLV", "SPHB", "IWM", "IJR", "IJH",
+               "SCHD", "VYM", "LRGF", "GSLC"]
+MACRO_SECTOR_ETFS = ["XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLK", "XLU", "XLRE", "XLC"]
+MACRO_DEFENSIVE_ETFS = ["XLP", "XLU", "XLV", "XLRE", "IEF", "TLT", "GLD", "IAU"]

@@ -50,17 +50,7 @@ def init_database(reset: bool = False):
         db.create_schema(conn)
 
         # ---- import assets ----
-        assets = pd.read_csv(config.ASSETS_CSV)
-        for _, r in assets.iterrows():
-            conn.execute(
-                """INSERT INTO assets
-                   (ticker, name, asset_type, category, country_or_sector,
-                    allow_long, allow_short, active)
-                   VALUES (?,?,?,?,?,?,?,1)""",
-                (str(r["ticker"]).strip(), r["name"], r["asset_type"],
-                 r.get("category"), r.get("country_or_sector"),
-                 int(r.get("allow_long", 1)), int(r.get("allow_short", 0)))
-            )
+        db.sync_assets_from_csv(conn)
 
         # ---- import accounts ----
         accounts = pd.read_csv(config.ACCOUNTS_CSV)
@@ -70,15 +60,17 @@ def init_database(reset: bool = False):
                 """INSERT INTO accounts
                    (account_id, display_name, email, password_hash, role, account_type,
                     initial_cash, cash, can_trade, benchmark_ticker, strategy_type,
-                    strategy_description, active)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    strategy_description, active, class_id, group_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (str(r["account_id"]).strip(), r["display_name"], r.get("email"),
                  hash_password(config.DEFAULT_PASSWORD), r["role"], r["account_type"],
                  initial_cash, initial_cash, int(r.get("can_trade", 1)),
                  r.get("benchmark_ticker") if pd.notna(r.get("benchmark_ticker")) else None,
                  r.get("strategy_type"),
                  r.get("strategy_description") if pd.notna(r.get("strategy_description")) else None,
-                 int(r.get("active", 1)))
+                 int(r.get("active", 1)),
+                 r.get("class_id") if pd.notna(r.get("class_id")) else None,
+                 r.get("group_id") if pd.notna(r.get("group_id")) else None)
             )
 
         conn.commit()
