@@ -15,11 +15,13 @@ Usage:
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import config
 import db
 import trading
 
@@ -34,9 +36,45 @@ def main():
     args = parser.parse_args()
 
     if args.fetch:
-        import fetch_prices
+        try:
+            # Fast Yahoo chart-API update: fetch recent window (last stored date - 10 days)
+            import fetch_prices_direct as fpd
+            from datetime import datetime, timedelta, timezone
+            conn_fetch = db.get_connection()
+            try:
+                last_row = conn_fetch.execute("SELECT MAX(date) AS d FROM prices").fetchone()
+                last_d = last_row["d"] if last_row else None
+                if last_d:
+                    try:
+                        start_dt = datetime.strptime(str(last_d)[:10], "%Y-%m-%d") - timedelta(days=10)
+                        start_fetch = start_dt.strftime("%Y-%m-%d")
+                    except Exception:
+                        start_fetch = None
+                else:
+                    start_fetch = None
+                tickers = [r[0] for r in conn_fetch.execute(
+                    "SELECT ticker FROM assets WHERE active=1 ORDER BY ticker").fetchall()]
+                ok = failed = 0
+                for t in tickers:
+                    try:
+                        fpd.fetch_one(conn_fetch, t, start=start_fetch or config.DATA_START_DATE, timeout=15)
+                        ok += 1
+                    except Exception as te:
+                        failed += 1
+                        try:
+                            conn_fetch.rollback()
+                        except Exception:
+                            pass
+                        print(f"  price fetch {t} failed: {type(te).__name__}: {str(te)[:100]}", flush=True)
+                    time.sleep(0.05)
+                print(f"  direct price fetch done: ok={ok}, failed={failed}", flush=True)
+            finally:
+                conn_fetch.close()
+        except Exception as e:
+            print(f"  direct price fetch error ({type(e).__name__}: {e}); falling back to yfinance", flush=True)
+            import fetch_prices
+            fetch_prices.fetch_prices()
         import fetch_tbill
-        fetch_prices.fetch_prices()
         fetch_tbill.fetch_tbill()
 
     conn = db.get_connection()
