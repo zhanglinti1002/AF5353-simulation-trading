@@ -12,6 +12,7 @@ import re
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 
 import pandas as pd
 import requests
@@ -293,6 +294,17 @@ def _fetch_article_text(url, timeout=4):
 
 def _kw_in(kw, text_low):
     return bool(re.search(r"(?<![a-z])" + re.escape(kw.lower()) + r"(?![a-z])", text_low))
+
+
+def google_ai_search_url(title, summary="", extra=""):
+    """Build a Google AI Mode search URL (free Google Search AI page, no Gemini app)."""
+    parts = [str(title or "").strip()]
+    if summary:
+        parts.append(str(summary).strip())
+    if extra:
+        parts.append(str(extra).strip())
+    q = " ".join(p for p in parts if p)[:420]
+    return "https://www.google.com/search?" + urlencode({"q": q, "udm": "50", "hl": "en"})
 
 
 def _summarize_text(title, raw_text, max_sentences=4):
