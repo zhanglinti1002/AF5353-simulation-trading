@@ -314,6 +314,25 @@ CREATE TABLE IF NOT EXISTS login_sessions (
     user_agent       TEXT
 );
 
+CREATE TABLE IF NOT EXISTS teacher_suggestions (
+    suggestion_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    suggestion_date  TEXT NOT NULL,
+    account_id       TEXT NOT NULL DEFAULT 'T001',
+    status           TEXT NOT NULL DEFAULT 'pending',
+    model            TEXT,
+    market_summary   TEXT,
+    sentiment_summary TEXT,
+    rationale        TEXT,
+    risks            TEXT,
+    items_json       TEXT,
+    news_json        TEXT,
+    exec_summary_json TEXT,
+    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at      TEXT,
+    reviewed_by      TEXT,
+    review_note      TEXT
+);
+
 CREATE TABLE IF NOT EXISTS app_settings (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -361,6 +380,7 @@ PG_PK_MAP = {
     "pending_orders": ["pending_order_id"],
     "pending_order_votes": ["order_vote_id"],
     "login_sessions": ["session_id"],
+    "teacher_suggestions": ["suggestion_id"],
 }
 
 
@@ -539,7 +559,8 @@ def create_schema(conn, drop=False):
     if getattr(conn, "dialect", "sqlite") == "postgres":
         tables = list_tables(conn) if not drop else []
         if drop:
-            for t in ["login_sessions", "pending_order_votes", "pending_orders", "audit_log", "request_messages",
+            for t in ["teacher_suggestions", "login_sessions", "pending_order_votes", "pending_orders",
+                      "audit_log", "request_messages",
                       "student_requests", "daily_costs",
                       "report_files", "asset_cache", "app_settings", "position_lots",
                       "portfolio_daily_class", "portfolio_daily_holdings", "portfolio_daily",

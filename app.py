@@ -8,8 +8,8 @@ from datetime import date, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT))
 
 import numpy as np
 import pandas as pd
@@ -28,6 +28,9 @@ import macro_data
 import worldbank_data
 import group_trading
 import activity_tracking
+import llm_ai
+import teacher_advisor
+import replay_engine
 
 st.set_page_config(page_title="AF5353 Simulation Trading", layout="wide")
 
@@ -147,6 +150,20 @@ def get_latest_snapshot_date(conn, account_id=None):
     return row["d"] if row else None
 
 
+def _attach_cost_metrics(conn, account_id, date_str, summary):
+    try:
+        cs = trading.cost_summary(conn, account_id, date_str)
+    except Exception:
+        cs = {"spread_cost": 0, "impact_cost": 0, "fees": 0, "borrow_cost": 0,
+              "margin_interest": 0, "financing_cost": 0, "trading_cost": 0, "total_cost": 0}
+    summary["cost_breakdown"] = cs
+    eq = float(summary.get("equity") or 0.0)
+    summary["equity_net"] = eq
+    summary["equity_gross"] = eq + float(cs.get("total_cost") or 0.0)
+    summary["total_costs"] = float(cs.get("total_cost") or 0.0)
+    return summary
+
+
 def get_portfolio(conn, account_id, date=None):
     """Return (summary dict, holdings DataFrame) for snapshot date (latest if None)."""
     if date is None:
@@ -173,6 +190,7 @@ def get_portfolio(conn, account_id, date=None):
             conn,
             params=(account_id, row["date"]),
         )
+        _attach_cost_metrics(conn, account_id, row.get("date"), row)
         return row, holdings
 
     # ---- live fallback (no snapshot yet) ----
@@ -245,6 +263,7 @@ def get_portfolio(conn, account_id, date=None):
         "num_assets": len(tickers), "num_long_positions": len(longs),
         "num_short_positions": len(shorts), "margin_call": 0, "forced_cover": 0,
     }
+    _attach_cost_metrics(conn, account_id, latest, summary)
     return summary, holdings
 
 
@@ -311,17 +330,27 @@ def show_portfolio(summary, holdings, title="Portfolio"):
         st.info("No portfolio data.")
         return
     st.caption(f"As of: {summary.get('date')}")
+    cs = summary.get("cost_breakdown") or {}
+    gross_eq = summary.get("equity_gross", summary.get("equity", 0))
+    net_eq = summary.get("equity_net", summary.get("equity", 0))
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Total Equity", f"${summary.get('equity', 0):,.2f}")
-    c2.metric("Cash / T-bill", f"${summary.get('cash', 0):,.2f}")
-    c3.metric("Long MV", f"${summary.get('long_mv', 0):,.2f}")
-    c4.metric("Short MV", f"${summary.get('short_mv', 0):,.2f}")
+    c1.metric("Total Equity (Gross)", f"${gross_eq:,.2f}", help="Adds back all cumulative costs (spread + impact + fees + financing)")
+    c2.metric("Total Equity (Net)", f"${net_eq:,.2f}", help="Actual portfolio equity after all costs")
+    c3.metric("Cumulative All Costs", f"${float(cs.get('total_cost') or 0):,.2f}")
+    c4.metric("Cash / T-bill", f"${summary.get('cash', 0):,.2f}")
     c5, c6, c7, c8 = st.columns(4)
     ret = summary.get("total_return")
-    c5.metric("Total Return", f"{(ret * 100):.2f}%" if ret is not None else "n/a")
-    c6.metric("Daily P&L", f"${summary.get('daily_pnl') or 0:,.2f}")
-    c7.metric("Number of Assets", f"{int(summary.get('num_assets') or 0)}")
-    c8.metric("Positions (L / S)", f"{int(summary.get('num_long_positions') or 0)} / {int(summary.get('num_short_positions') or 0)}")
+    c5.metric("Long MV", f"${summary.get('long_mv', 0):,.2f}")
+    c6.metric("Short MV", f"${summary.get('short_mv', 0):,.2f}")
+    c7.metric("Total Return (Net)", f"{(ret * 100):.2f}%" if ret is not None else "n/a")
+    c8.metric("Daily P&L", f"${summary.get('daily_pnl') or 0:,.2f}")
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
+    k1.metric("Spread Cost", f"${float(cs.get('spread_cost') or 0):,.2f}")
+    k2.metric("Impact Cost", f"${float(cs.get('impact_cost') or 0):,.2f}")
+    k3.metric("Fees", f"${float(cs.get('fees') or 0):,.2f}")
+    k4.metric("Short Borrow", f"${float(cs.get('borrow_cost') or 0):,.2f}")
+    k5.metric("Margin Interest", f"${float(cs.get('margin_interest') or 0):,.2f}")
+    k6.metric("Assets / Positions", f"{int(summary.get('num_assets') or 0)} / {int(summary.get('num_long_positions') or 0)}L·{int(summary.get('num_short_positions') or 0)}S")
     st.write("**Holdings by asset**")
     if holdings is None or len(holdings) == 0:
         st.info("No positions yet.")
@@ -518,11 +547,17 @@ def _highlight_text(text, highlights):
     return s
 
 
-def render_news(items, empty_msg="No news available right now."):
+def render_news(items, empty_msg="No news available right now.", conn=None):
     import html as _html
     if not items:
         st.info(empty_msg)
         return
+    if conn is not None:
+        try:
+            with st.spinner("Analyzing news sentiment & market impact with DeepSeek…"):
+                items = llm_ai.enrich_news_items(conn, items, max_items=12)
+        except Exception:
+            pass
 
     def _card(it):
         title = str(it.get("title") or "").strip()
@@ -533,7 +568,6 @@ def render_news(items, empty_msg="No news available right now."):
         summary = str(it.get("summary") or "").strip()
         highlights = it.get("highlights") or []
         t_html = _html.escape(title)
-        # Clicking the title opens Google AI Mode search (free Google search AI page) about this news
         ai_link = market_extras.google_ai_search_url(title, summary[:300])
         title_html = (f'<a href="{_html.escape(ai_link, quote=True)}" target="_blank" rel="noopener noreferrer" '
                       f'title="Open Google AI search about this news" '
@@ -547,15 +581,45 @@ def render_news(items, empty_msg="No news available right now."):
                 f'border-radius:9px; padding:2px 7px; margin:3px 4px 0 0; font-size:10.5px;">{_html.escape(k)}</span>'
                 for k in highlights)
             chips = f'<div style="margin-top:7px;">{chips}</div>'
+        sent = str(it.get("sentiment") or "").strip()
+        sent_block = ""
+        if sent:
+            s_low = sent.lower()
+            s_col = "#1b7f3a" if s_low.startswith("bull") else ("#c00000" if s_low.startswith("bear") else "#6b7280")
+            try:
+                conf = float(it.get("confidence") or 0)
+            except Exception:
+                conf = 0.0
+            markets = [str(x) for x in (it.get("affected_markets") or []) if str(x).strip()][:3]
+            tickers = [str(x) for x in (it.get("affected_tickers") or []) if str(x).strip()][:5]
+            impact = str(it.get("impact") or "").strip()
+            mkt_chips = " ".join(
+                f'<span style="display:inline-block; background:#f1f5f9; color:#334155; border-radius:8px; '
+                f'padding:1px 6px; margin:2px 3px 0 0; font-size:10px;">{_html.escape(m)}</span>' for m in markets)
+            tk_chips = " ".join(
+                f'<span style="display:inline-block; background:#fff7ed; color:#9a3412; border-radius:8px; '
+                f'padding:1px 6px; margin:2px 3px 0 0; font-size:10px;">{_html.escape(t)}</span>' for t in tickers)
+            sent_block = (
+                f'<div style="margin-top:7px; display:flex; flex-wrap:wrap; align-items:center; gap:4px;">'
+                f'<span style="background:{s_col}; color:#fff; border-radius:8px; padding:2px 7px; '
+                f'font-size:10.5px; font-weight:700;">{_html.escape(sent)}</span>'
+                + (f'<span style="color:#555; font-size:10px;">conf {conf:.2f}</span>' if conf else "")
+                + (f'<span style="color:#555; font-size:10px; margin-left:3px;">Affected:</span>{mkt_chips}' if markets else "")
+                + (tk_chips if tickers else "")
+                + '</div>'
+                + (f'<div style="margin-top:5px; font-size:11px; color:#333;"><b>Market impact:</b> '
+                   f'{_html.escape(impact)}</div>' if impact else "")
+            )
         return f"""
         <div style="border:1px solid #d6e0ea; border-left:5px solid {color}; border-radius:11px;
                     padding:11px 12px; margin-bottom:12px; background:rgba(255,255,255,0.96);
-                    box-shadow:0 2px 5px rgba(31,56,100,0.08); min-height:230px; box-sizing:border-box;">
+                    box-shadow:0 2px 5px rgba(31,56,100,0.08); min-height:300px; box-sizing:border-box;">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
             <div style="flex:1;">{title_html}</div>
             <span class="news-badge" style="background:{color}; white-space:nowrap; font-size:10px;">{imp}</span>
           </div>
           <div style="color:#666; font-size:11px; margin-top:4px;">{_html.escape(src)} · {_html.escape(pub)}</div>
+          {sent_block}
           <div style="margin-top:8px; line-height:1.5; color:#222; font-size:12.3px;">{summary_html}</div>
           {chips}
         </div>
@@ -1157,16 +1221,18 @@ if st.sidebar.button("Logout"):
     st.rerun()
 
 pages = ["Dashboard", "Asset Detail", "Macro Indicators", "Global Macro (World Bank)",
-         "History", "Performance Report", "Class & Group", "Leaderboard"]
+         "Expert & Teacher Trades", "History", "Performance Report", "Class & Group", "Leaderboard"]
 if acc["can_trade"] == 1:
     pages.insert(1, "Trade")
 if acc["role"] == "student":
     pages.insert(pages.index("Trade") + 1 if "Trade" in pages else 2, "Group Approvals")
 if acc["role"] == "admin":
     pages.insert(-1, "Approvals")
+    pages.insert(pages.index("Admin") if "Admin" in pages else len(pages), "Teacher Rebalance")
     pages.append("Admin")
 if acc["role"] == "ta":
-    pages = ["TA Inbox", "Asset Detail", "Macro Indicators", "Global Macro (World Bank)", "Leaderboard"]
+    pages = ["TA Inbox", "Asset Detail", "Macro Indicators", "Global Macro (World Bank)",
+             "Expert & Teacher Trades", "Leaderboard"]
 if acc["role"] in ("student", "test_student", "admin"):
     pages.insert(pages.index("History"), "Messages")
 
@@ -1220,7 +1286,7 @@ if page == "Dashboard":
             items = market_extras.get_market_news(conn, limit=12, force=force_market)
         except Exception:
             items = []
-    render_news(items)
+    render_news(items, conn=conn)
 
 # ---------------------------------------------------------------------------
 # Asset Detail
@@ -1340,7 +1406,7 @@ elif page == "Asset Detail":
             except Exception:
                 items = []
         st.session_state[f"_news_{ticker}"] = items
-    render_news(items, f"No recent news found for {ticker}.")
+    render_news(items, f"No recent news found for {ticker}.", conn=conn)
 
 # ---------------------------------------------------------------------------
 # Macro Indicators (FRED)
@@ -1384,9 +1450,15 @@ elif page == "Trade":
         assets = get_assets(conn)
         latest_date = latest_price_date(conn)
         is_test_account = acc["role"] == "test_student"
-        if is_test_account:
-            min_date = conn.execute("SELECT MIN(date) AS d FROM prices").fetchone()["d"]
-            st.caption("TEST STUDENT ACCOUNT: historical trading enabled (backdated orders at historical closing prices).")
+        is_hist_account = acc["role"] in ("test_student", "admin")
+        if is_hist_account:
+            min_date = (config.TEST_STUDENT_HISTORY_START if is_test_account
+                        else config.STUDENT_HISTORY_START)
+            if is_test_account:
+                st.caption("TEST STUDENT ACCOUNT: historical trading enabled (backdated orders at historical closing prices).")
+            else:
+                st.caption(f"TEACHER ACCOUNT: historical trading enabled from {min_date} "
+                           "(backdated orders at historical closing prices; later history is rebuilt automatically).")
             selected_date = st.date_input(
                 "Historical trade date",
                 value=pd.to_datetime(latest_date).date(),
@@ -1478,8 +1550,11 @@ elif page == "Trade":
                 res = trading.execute_order(conn, account_id, ticker, side, int(qty), trade_date,
                                             trading_log=trading_log.strip(), require_log=True)
                 if res.get("success"):
-                    if is_test_account:
-                        trading.snapshot_account(conn, account_id, trade_date)
+                    if is_hist_account:
+                        try:
+                            replay_engine.replay_account_history(conn, account_id)
+                        except Exception as e:
+                            st.warning(f"Trade executed but history rebuild warning: {type(e).__name__}: {e}")
                     else:
                         has_snap = conn.execute(
                             "SELECT COUNT(*) FROM portfolio_daily WHERE account_id=? AND date=?",
@@ -1616,6 +1691,205 @@ elif page == "Group Approvals":
                         st.caption("No votes yet.")
 
 # ---------------------------------------------------------------------------
+# Expert & Teacher daily rebalances (visible to students / all roles)
+# ---------------------------------------------------------------------------
+elif page == "Expert & Teacher Trades":
+    st.subheader("Expert & Teacher Daily Rebalances")
+    st.caption("Daily rebalances of all virtual expert / AI traders and the teacher account (T001). "
+               "Students can review every trade, the rationale / trading log, and the resulting holdings and weights.")
+    expert_rows = [db._rowdict(r) for r in conn.execute(
+        "SELECT account_id, display_name, role, strategy_type, strategy_description FROM accounts "
+        "WHERE active=1 AND (role IN ('virtual_expert','virtual_ai') OR account_id='T001') ORDER BY account_id").fetchall()]
+    expert_ids = [r["account_id"] for r in expert_rows]
+    name_map = {r["account_id"]: r["display_name"] for r in expert_rows}
+    latest_dt = latest_price_date(conn)
+    min_dt = conn.execute("SELECT MIN(date) AS d FROM prices").fetchone()["d"]
+    etabs = st.tabs(["Daily Rebalance Trades", "Daily Holdings & Weights", "Trader Profiles"])
+    with etabs[0]:
+        opts = ["All Experts & Teacher"] + [f"{aid} — {name_map.get(aid,'')}" for aid in expert_ids]
+        sel = st.selectbox("Trader filter", opts, key="et_trader_filter")
+        sel_ids = expert_ids if sel == "All Experts & Teacher" else [sel.split(" — ")[0]]
+        default_start = max(pd.to_datetime(min_dt).date(),
+                            (pd.to_datetime(latest_dt) - pd.Timedelta(days=21)).date()) if latest_dt else pd.to_datetime(min_dt).date()
+        dc1, dc2 = st.columns(2)
+        d_from = dc1.date_input("From date", value=default_start, min_value=pd.to_datetime(min_dt).date(),
+                                max_value=pd.to_datetime(latest_dt).date(), key="et_from")
+        d_to = dc2.date_input("To date", value=pd.to_datetime(latest_dt).date(),
+                              min_value=pd.to_datetime(min_dt).date(),
+                              max_value=pd.to_datetime(latest_dt).date(), key="et_to")
+        if d_from > d_to:
+            st.warning("From date is after To date; please adjust the dates.")
+        else:
+            ph = ",".join(["?"] * len(sel_ids))
+            q = f"""SELECT t.date, t.account_id, a.display_name AS trader, t.ticker,
+                           COALESCE(ast.name,'') AS asset_name, t.side, t.quantity, t.price,
+                           t.amount, t.spread_cost, t.impact_cost, t.fee,
+                           COALESCE(t.trading_log, t.note, '') AS trading_log
+                    FROM trades t JOIN accounts a ON t.account_id=a.account_id
+                    LEFT JOIN assets ast ON t.ticker=ast.ticker
+                    WHERE t.account_id IN ({ph}) AND t.date>=? AND t.date<=?
+                      AND COALESCE(t.voided,0)=0
+                    ORDER BY t.date DESC, t.trade_id DESC LIMIT 2500"""
+            rows = [db._rowdict(r) for r in conn.execute(q, tuple(sel_ids) + (d_from.isoformat(), d_to.isoformat())).fetchall()]
+            if not rows:
+                st.info("No rebalance trades in this period.")
+            else:
+                tdf = pd.DataFrame(rows)
+                tdf["date"] = tdf["date"].astype(str)
+                summary = tdf.groupby(["date", "account_id", "trader"]).agg(
+                    Trades=("ticker", "count"),
+                    Buy_Value=("amount", lambda s: float(s[tdf.loc[s.index, "side"] == "BUY"].sum())),
+                    Sell_Value=("amount", lambda s: float(s[tdf.loc[s.index, "side"].isin(["SELL", "SHORT", "COVER"])].sum())),
+                ).reset_index().rename(columns={"date": "Date", "account_id": "Account", "trader": "Trader"})
+                st.write("**Daily rebalance summary**")
+                st.dataframe(summary.sort_values(["Date", "Account"], ascending=[False, True]),
+                             use_container_width=True, hide_index=True)
+                st.write("**Detailed trades**")
+                disp = tdf.rename(columns={"date": "Date", "account_id": "Account", "trader": "Trader",
+                                           "ticker": "Ticker", "asset_name": "Name", "side": "Side",
+                                           "quantity": "Qty", "price": "Price", "amount": "Amount",
+                                           "spread_cost": "Spread_Cost", "impact_cost": "Impact_Cost",
+                                           "fee": "Fee", "trading_log": "Trading_Log"})
+                for c in ["Price", "Amount", "Spread_Cost", "Impact_Cost", "Fee"]:
+                    if c in disp.columns:
+                        disp[c] = pd.to_numeric(disp[c], errors="coerce").round(4)
+                st.dataframe(disp, use_container_width=True, hide_index=True)
+                st.caption("Click any expert's individual account in Trader filter to see only their daily rebalances. "
+                           "Expert accounts rebalance daily via their published strategies; teacher T001 trades come from "
+                           "approved news-based suggestions or teacher historical trades.")
+    with etabs[1]:
+        h_acc = st.selectbox("Select trader", expert_ids, format_func=lambda x: f"{x} — {name_map.get(x,'')}",
+                             key="et_hold_acc")
+        h_dates = [r["date"] for r in conn.execute(
+            "SELECT DISTINCT date FROM portfolio_daily WHERE account_id=? ORDER BY date DESC", (h_acc,)).fetchall()]
+        if not h_dates:
+            st.info("No portfolio snapshot available for this trader.")
+        else:
+            h_date = st.selectbox("Date", h_dates, key="et_hold_date")
+            summ, hold = get_portfolio(conn, h_acc, h_date)
+            show_portfolio(summ, hold, title=f"{h_acc} — {name_map.get(h_acc,'')} ({h_date})")
+    with etabs[2]:
+        prof = pd.DataFrame(expert_rows).rename(columns={
+            "account_id": "Account", "display_name": "Trader", "role": "Role",
+            "strategy_type": "Strategy Type", "strategy_description": "Strategy Description"})
+        st.dataframe(prof, use_container_width=True, hide_index=True)
+
+# ---------------------------------------------------------------------------
+# Teacher Rebalance (admin only): DeepSeek news sentiment suggestions + approval
+# ---------------------------------------------------------------------------
+elif page == "Teacher Rebalance":
+    st.subheader("Teacher Rebalance — AI News Suggestions")
+    st.caption("Each day DeepSeek analyzes the latest news (sentiment, affected markets/tickers) and proposes "
+               "rebalance trades for the teacher portfolio T001. Trades are executed only after teacher approval, "
+               "at the latest closing price.")
+    teacher_acct = "T001"
+    if "_teacher_adv_msg" in st.session_state:
+        kind, msg = st.session_state.pop("_teacher_adv_msg")
+        (st.success if kind == "success" else st.info if kind == "info" else st.error)(msg)
+    if llm_ai.deepseek_available():
+        st.success(f"DeepSeek API configured (model: {llm_ai.get_model()}).")
+    else:
+        st.warning("DeepSeek API key not configured. Add DEEPSEEK_API_KEY in Streamlit Secrets (or .env.local) to generate suggestions.")
+    latest_d = teacher_advisor.latest_price_date(conn)
+    bc1, bc2 = st.columns([1.4, 2.6])
+    if bc1.button("Generate new suggestion (DeepSeek)", type="primary", disabled=not llm_ai.deepseek_available(),
+                  key="gen_teacher_suggestion"):
+        with st.spinner("DeepSeek is analyzing latest news and your portfolio…"):
+            gres = teacher_advisor.generate_daily_suggestion(conn, teacher_acct, force=True)
+        if gres.get("success"):
+            st.session_state["_teacher_adv_msg"] = ("success", f"New suggestion generated for {gres['suggestion'].get('suggestion_date')}.")
+        else:
+            st.session_state["_teacher_adv_msg"] = ("error", gres.get("error") or "Generation failed.")
+        st.rerun()
+    bc2.caption(f"Latest price date: {latest_d} | Suggestion is based on current holdings, latest market news and whitelist constraints. "
+                "Daily automation also generates a suggestion after market close.")
+    sugs = teacher_advisor.list_suggestions(conn, teacher_acct, limit=30)
+    pending = next((s for s in sugs if s.get("status") == "pending"), None)
+    if pending is None:
+        st.info("No pending suggestion. Click **Generate new suggestion** to create one from the latest news.")
+    else:
+        st.markdown(f"### Pending Suggestion #{pending['suggestion_id']} — {pending['suggestion_date']}")
+        st.caption(f"Model: {pending.get('model')} | Created: {pending.get('created_at')}")
+        if pending.get("market_summary"):
+            st.write(f"**Market summary:** {pending['market_summary']}")
+        if pending.get("sentiment_summary"):
+            st.write(f"**News sentiment:** {pending['sentiment_summary']}")
+        if pending.get("rationale"):
+            st.write(f"**Rationale:** {pending['rationale']}")
+        if pending.get("risks"):
+            st.write(f"**Risks / notes:** {pending['risks']}")
+        items = pending.get("items") or []
+        if not items:
+            st.info("DeepSeek suggests no trades today (hold / no strong news-driven action).")
+        else:
+            st.write("**Suggested trades**")
+            selected = []
+            for i, it in enumerate(items):
+                est = it.get("est_amount")
+                est_txt = f" | Est. amount ${float(est):,.2f}" if est is not None else ""
+                label = (f"{it.get('ticker')} {it.get('side')} {it.get('quantity')} shares"
+                         f" (latest price ~${float(it.get('est_price') or 0):,.2f}{est_txt})")
+                checked = st.checkbox(label, value=True, key=f"sug_item_{pending['suggestion_id']}_{i}")
+                if checked:
+                    selected.append(i)
+                if it.get("reason"):
+                    st.caption(f"Reason: {it['reason']}" + (f" | News refs: {it.get('news_refs')}" if it.get("news_refs") else ""))
+            tnote = st.text_input("Teacher note (optional for approval; recommended for rejection)",
+                                  key=f"sug_note_{pending['suggestion_id']}")
+            ac1, ac2 = st.columns(2)
+            if ac1.button("Approve selected & execute", key=f"approve_sug_{pending['suggestion_id']}",
+                          disabled=not selected):
+                with st.spinner("Executing approved trades and rebuilding teacher history…"):
+                    rres = teacher_advisor.review_suggestion(conn, pending["suggestion_id"], "approve",
+                                                             account_id, tnote, selected)
+                if rres.get("success"):
+                    st.session_state["_teacher_adv_msg"] = ("success", rres.get("message") or "Approved and executed.")
+                else:
+                    st.session_state["_teacher_adv_msg"] = ("error", rres.get("error") or "Approval failed.")
+                st.rerun()
+            if ac2.button("Reject suggestion", key=f"reject_sug_{pending['suggestion_id']}"):
+                rres = teacher_advisor.review_suggestion(conn, pending["suggestion_id"], "reject",
+                                                         account_id, tnote)
+                if rres.get("success"):
+                    st.session_state["_teacher_adv_msg"] = ("info", rres.get("message") or "Rejected.")
+                else:
+                    st.session_state["_teacher_adv_msg"] = ("error", rres.get("error") or "Rejection failed.")
+                st.rerun()
+        with st.expander("News items used for this suggestion"):
+            for n in (pending.get("news") or []):
+                st.write(f"**{n.get('title')}** — {n.get('sentiment')} "
+                         f"(affected: {', '.join(n.get('affected_markets') or [])}; tickers: {', '.join(n.get('affected_tickers') or [])})")
+                if n.get("impact"):
+                    st.caption(n["impact"])
+    st.markdown("---")
+    st.write("### Current Teacher Portfolio (T001)")
+    tsumm, thold = get_portfolio(conn, teacher_acct)
+    show_portfolio(tsumm, thold, title="Teacher Portfolio — Total Equity Gross vs Net of All Costs")
+    st.markdown("---")
+    st.write("### Suggestion History")
+    if not sugs:
+        st.info("No suggestions yet.")
+    for s in sugs:
+        if s.get("status") == "pending":
+            continue
+        icon = {"approved": "✅", "rejected": "❌", "superseded": "↩️"}.get(s.get("status"), "")
+        with st.expander(f"{icon} #{s['suggestion_id']} [{s.get('status')}] {s['suggestion_date']} — "
+                         f"{len(s.get('items') or [])} suggested trade(s)"):
+            st.write(f"Reviewed: {s.get('reviewed_at')} by {s.get('reviewed_by')} | Note: {s.get('review_note') or '-'}")
+            if s.get("market_summary"):
+                st.caption(f"Market: {s['market_summary']}")
+            if s.get("rationale"):
+                st.caption(f"Rationale: {s['rationale']}")
+            for it in (s.get("items") or []):
+                st.caption(f"• {it.get('ticker')} {it.get('side')} {it.get('quantity')}: {it.get('reason')}")
+            es = s.get("exec_summary") or {}
+            if es.get("trades"):
+                st.write(f"Execution summary ({es.get('date')}): {es.get('executed',0)} executed, {es.get('failed',0)} failed")
+                for tr in es["trades"]:
+                    st.caption(f"  - {tr.get('ticker')} {tr.get('side')} {tr.get('quantity')}: "
+                               f"{'executed @ $' + format(float(tr.get('price') or 0), ',.4f') if tr.get('success') else 'failed: ' + str(tr.get('error'))}")
+
+# ---------------------------------------------------------------------------
 # History
 # ---------------------------------------------------------------------------
 elif page == "History":
@@ -1630,6 +1904,31 @@ elif page == "History":
             st.dataframe(tdf, use_container_width=True, hide_index=True)
             st.caption("Opening trades (BUY/SHORT) show Unrealized P&L on remaining lots and any realized portion once partly/fully closed; "
                        "closing trades (SELL/COVER) show FIFO Realized P&L. Execution price includes spread + impact.")
+        if acc["role"] in ("admin", "test_student"):
+            st.markdown("---")
+            with st.expander("Undo / void one of my historical trades (as if it never happened)", expanded=False):
+                my_trades = conn.execute(
+                    """SELECT t.trade_id, t.date, t.ticker, t.side, t.quantity, t.price
+                       FROM trades t WHERE t.account_id=? AND COALESCE(t.voided,0)=0
+                       ORDER BY t.date DESC, t.trade_id DESC""", (account_id,)).fetchall()
+                if not my_trades:
+                    st.info("No trades available to undo.")
+                else:
+                    opts = {int(r["trade_id"]): f"#{r['trade_id']} | {r['date']} | {r['side']} {r['quantity']} {r['ticker']} @ ${float(r['price']):,.4f}"
+                            for r in my_trades}
+                    sel_tid = st.selectbox("Select trade to undo", list(opts.keys()),
+                                           format_func=lambda x: opts[x], key="self_void_trade_sel")
+                    vnote = st.text_input("Reason / note (required)", key="self_void_note")
+                    if st.button("Undo this trade (rebuild all later history)", key="self_void_btn"):
+                        if not vnote.strip():
+                            st.error("Please write a reason/note before undoing the trade.")
+                        else:
+                            vr = ta_workflow.self_void_trade(conn, sel_tid, account_id, vnote.strip())
+                            if vr.get("success"):
+                                st.success(f"Trade #{sel_tid} voided; account history rebuilt as if it never happened.")
+                                st.rerun()
+                            else:
+                                st.error(vr.get("error"))
     with tabs[1]:
         st.write("**Daily gain/loss vs equal-weight 7-class benchmark**")
         show_daily_pnl_table(conn, account_id)
